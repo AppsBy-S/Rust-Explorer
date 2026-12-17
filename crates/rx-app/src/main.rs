@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod archive_cache;
 mod bench;
 mod icons;
 mod jobs;
@@ -23,6 +24,15 @@ mod workers;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
+    // `--unregister`: lo usa el desinstalador para quitar la integración con
+    // Windows (Fase 5) sin abrir ninguna ventana.
+    if std::env::args().any(|a| a == "--unregister") {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = rx_win::integration::Registry::default().remove_all(&exe);
+        }
+        return Ok(());
+    }
+
     // Lo primero de todo: así medimos cuánto tarda el resto en llegar a pantalla.
     let startup_ms = rx_win::process::ms_since_process_start();
 

@@ -7,7 +7,8 @@
 | 2 | Operaciones de archivos: copiar/cortar/pegar, renombrar, papelera, cola en segundo plano, arrastrar y soltar, deshacer | ✅ Terminada (ver abajo) |
 | 3 | Comodidad: pestañas, vistas, miniaturas, vista previa, búsqueda, ocultos, atajos, vigilancia en vivo | ✅ Terminada (ver abajo) |
 | 4 | Skins: formato, recarga en caliente, distribuciones clasica/columnas/minimal, 6 skins incluidas, `SKINS.md` | ✅ Terminada (ver abajo) |
-| 5 | Integración con Windows (opcional y reversible): menú nativo, abrir con, propiedades, Win+E | ⚪ Pendiente |
+| 5 | Integración con Windows (opcional y reversible): menú nativo, abrir con, propiedades, Win+E | ✅ Terminada (ver abajo) |
+| + | Comprimidos: ver por dentro RAR/ZIP/7z/TAR, extraer y comprimir en ZIP | ✅ Terminada (ver abajo) |
 
 ## Fase 1 — resultado
 
@@ -118,3 +119,37 @@ Probado: las seis skins en una carpeta temporal (capturas) y el selector.
 
 Medidas (mediana): primer fotograma 111–114 ms, 50.000 archivos completos en 200 ms, RAM 81–85 MB. Cargar la
 skin al arrancar cuesta menos de 1 ms.
+
+## Comprimidos (petición añadida) — resultado
+
+- **Sin descompresor propio**: se usa `C:\Windows\System32\tar.exe`, que viene con Windows (bsdtar + libarchive) y
+  lee RAR y RAR5, ZIP, 7z, TAR con gzip/bzip2/xz/zstd, ISO y CAB, y crea ZIP. La librería oficial de RAR tiene
+  una licencia no libre; esta vía añade 0 KB al ejecutable. libarchive no escribe fuera del destino (`..`).
+- **Doble clic** en un RAR/ZIP/7z/TAR: se extrae a una copia temporal (`%TEMP%\Rust Explorer\comprimidos`) y se
+  navega a ella, con un aviso y el botón «Extraer todo». La segunda vez se abre al instante; las copias de más de
+  un día se borran solas al arrancar (son copias de la app, no archivos tuyos).
+- **Extraer en «nombre»** (clic derecho): siempre en una carpeta nueva, nunca sobrescribe. Con progreso,
+  cancelación y Ctrl+Z (la carpeta va a la papelera). Si falla a medias, lo extraído va a la papelera.
+- **Comprimir en archivo ZIP** (clic derecho).
+- Tests: ZIP de ida y vuelta con nombres con ñ y tildes, un **RAR construido byte a byte** (no hay herramienta
+  libre para crear RAR) y un archivo roto. RAR con contraseña: todavía no.
+
+## Fase 5 — resultado
+
+- **Menú del clic derecho propio** al estilo de Windows 11 (abrir, abrir en pestaña, abrir con, cortar, copiar,
+  copiar como ruta, renombrar, eliminar, extraer, comprimir, propiedades) y, al final, **«Más opciones»**: el
+  menú clásico de Windows con lo que añaden otros programas. Los submenús que rellenan otros programas («Enviar
+  a») funcionan porque se reenvían sus mensajes mientras el menú está abierto (subclase temporal de la ventana).
+- **Abrir con…** y **Propiedades** (también de varios elementos) con los diálogos de Windows.
+- **Integración opcional** en Aspecto → «Integración con Windows», desactivada por defecto y solo en
+  `HKEY_CURRENT_USER` (sin administrador):
+  - «Abrir con Rust Explorer» en el clic derecho de carpetas, unidades y fondo de carpeta.
+  - Abrir las carpetas con Rust Explorer (guarda el valor anterior y lo restaura tal cual).
+  - Win+E abre Rust Explorer (misma clave que usan otros exploradores; no se toca si ya la usa otro programa).
+  - `rust-explorer.exe --unregister` lo quita todo; el desinstalador lo ejecuta.
+- Tests de la integración en una clave de prueba (`HKCU\Software\Rust Explorer Test`, borrada al acabar), nunca
+  en `Software\Classes`. **Sin probar en tu sistema real**: necesita tu permiso.
+
+Medidas: en esta sesión el benchmark da tiempos de arranque inestables (230–740 ms) **también con el commit de
+la Fase 4**, que antes daba 114 ms. No es del código: el equipo estaba ocupado o la GPU cambiaba de estado de
+energía. La RAM sigue igual (80–84 MB). Se repetirá antes de publicar.

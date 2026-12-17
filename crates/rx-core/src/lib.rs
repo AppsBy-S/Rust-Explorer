@@ -7,6 +7,7 @@
 //! Este crate prohíbe `unsafe` a nivel de compilador: el FFI vive en `rx-win`.
 #![forbid(unsafe_code)]
 
+pub mod archive;
 pub mod entry;
 pub mod format;
 pub mod listing;

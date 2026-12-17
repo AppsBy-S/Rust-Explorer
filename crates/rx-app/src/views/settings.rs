@@ -4,10 +4,17 @@
 use egui::{Context, RichText, Slider};
 use rx_win::Material;
 
-use super::Action;
+use super::{Action, Integration};
 use crate::theme::{Appearance, ThemeChoice};
 
-pub fn show(ctx: &Context, open: &mut bool, a: &mut Appearance, skin_name: &str, actions: &mut Vec<Action>) {
+pub fn show(
+    ctx: &Context,
+    open: &mut bool,
+    a: &mut Appearance,
+    skin_name: &str,
+    integration: Option<rx_win::integration::Status>,
+    actions: &mut Vec<Action>,
+) {
     egui::Window::new("Aspecto")
         .open(open)
         .collapsible(false)
@@ -57,5 +64,27 @@ pub fn show(ctx: &Context, open: &mut bool, a: &mut Appearance, skin_name: &str,
             ui.add_space(8.0);
             ui.checkbox(&mut a.animations, "Animaciones");
             ui.checkbox(&mut a.crt, "Efecto CRT (líneas de barrido)");
+            ui.add_space(8.0);
+            ui.collapsing("Integración con Windows (opcional)", |ui| {
+                ui.label(
+                    RichText::new("Solo afecta a tu usuario y se quita igual que se pone. Al desinstalar se quita sola.")
+                        .size(11.0)
+                        .weak(),
+                );
+                let Some(mut s) = integration else { return };
+                let switches = [
+                    (&mut s.folder_menu, Integration::FolderMenu, "«Abrir con Rust Explorer» en el clic derecho de las carpetas"),
+                    (&mut s.default_folders, Integration::DefaultFolders, "Abrir las carpetas con Rust Explorer"),
+                    (&mut s.win_e, Integration::WinE, "Win+E abre Rust Explorer"),
+                ];
+                for (value, which, label) in switches {
+                    if ui.checkbox(value, label).changed() {
+                        actions.push(Action::SetIntegration(which, *value));
+                    }
+                }
+                if let Ok(exe) = std::env::current_exe() {
+                    ui.label(RichText::new(format!("Se registra este programa: {}", exe.display())).size(11.0).weak());
+                }
+            });
         });
 }

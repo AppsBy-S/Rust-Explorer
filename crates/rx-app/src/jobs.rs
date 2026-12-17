@@ -31,6 +31,10 @@ pub enum JobKind {
     Rename { path: PathBuf, new_name: String },
     CreateFolder { dir: PathBuf },
     Undo(UndoRecord),
+    /// Extraer `archive` en la carpeta nueva `dest`. Con `browse`, es la copia
+    /// temporal para ver el contenido (ver `archive_cache`).
+    Extract { archive: PathBuf, dest: PathBuf, browse: bool },
+    CompressZip { dir: PathBuf, names: Vec<String>, dest: PathBuf },
 }
 
 impl JobKind {
@@ -54,6 +58,13 @@ impl JobKind {
             JobKind::Rename { new_name, .. } => format!("Renombrando a «{new_name}»"),
             JobKind::CreateFolder { .. } => "Creando carpeta".into(),
             JobKind::Undo(r) => format!("Deshaciendo: {}", r.describe()),
+            JobKind::Extract { archive, browse, .. } => {
+                let name = archive.file_name().unwrap_or_default().to_string_lossy();
+                if *browse { format!("Abriendo «{name}»") } else { format!("Extrayendo «{name}»") }
+            }
+            JobKind::CompressZip { dest, .. } => {
+                format!("Comprimiendo en «{}»", dest.file_name().unwrap_or_default().to_string_lossy())
+            }
         }
     }
 }
@@ -71,6 +82,8 @@ pub struct JobResult {
     pub cancelled: bool,
     /// Resumen corto para la barra de estado ("3 elementos copiados").
     pub summary: Option<String>,
+    /// Contenido de un comprimido listo para verse: (archivo, carpeta temporal).
+    pub browse: Option<(PathBuf, PathBuf)>,
 }
 
 /// Estado visible de un trabajo (el panel de progreso lo dibuja).
@@ -211,6 +224,61 @@ fn run(kind: JobKind, host: &mut AppHost) -> JobResult {
             }
             Err(e) => r.errors.push(format!("No se pudo deshacer: {e}")),
         },
+        JobKind::Extract { archive, dest, browse } => {
+            let total = rx_core::archive::list(&archive).map(|l| l.len() as u64).unwrap_or(0);
+            let mut progress = Progress { files_total: total, ..Default::default() };
+            host.progress(&progress);
+            let cancel = Arc::clone(&host.cancel);
+            let result = rx_core::archive::extract(&archive, &dest, &|| cancel.load(Ordering::Relaxed), &mut |name| {
+                progress.files_done += 1;
+                progress.current = dest.join(name);
+                host.progress(&progress);
+            });
+            match result {
+                Ok(()) if browse => {
+                    // Marca de "copia completa": así la próxima vez se abre al instante.
+                    let _ = std::fs::write(crate::archive_cache::done_marker(&dest), b"");
+                    r.browse = Some((archive, dest));
+                }
+                Ok(()) => {
+                    r.summary = Some(format!("Extraído en «{}»", dest.file_name().unwrap_or_default().to_string_lossy()));
+                    r.undo = Some(UndoRecord::CreateFolder { path: dest.clone() });
+                    r.select = vec![dest];
+                }
+                Err(e) => {
+                    // Lo extraído a medias: si era la copia temporal, se borra (es
+                    // nuestra); si era una carpeta del usuario, va a la papelera.
+                    if browse {
+                        let _ = std::fs::remove_dir_all(&dest);
+                    } else if dest.exists() {
+                        let _ = rx_win::fileops::recycle(std::slice::from_ref(&dest));
+                    }
+                    if e.kind() == std::io::ErrorKind::Interrupted {
+                        r.cancelled = true;
+                    } else {
+                        r.errors.push(format!("{}: {e}", archive.display()));
+                    }
+                }
+            }
+        }
+        JobKind::CompressZip { dir, names, dest } => {
+            let mut progress = Progress::default();
+            host.progress(&progress);
+            let cancel = Arc::clone(&host.cancel);
+            let result = rx_core::archive::create_zip(&dir, &names, &dest, &|| cancel.load(Ordering::Relaxed), &mut |name| {
+                progress.files_done += 1;
+                progress.current = dir.join(name);
+                host.progress(&progress);
+            });
+            match result {
+                Ok(()) => {
+                    r.summary = Some(format!("Creado «{}»", dest.file_name().unwrap_or_default().to_string_lossy()));
+                    r.select = vec![dest];
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => r.cancelled = true,
+                Err(e) => r.errors.push(format!("No se pudo crear el ZIP: {e}")),
+            }
+        }
     }
     r
 }

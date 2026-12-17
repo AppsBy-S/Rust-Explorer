@@ -111,6 +111,10 @@ pub struct ExplorerApp {
     applied_fonts: Option<(Vec<String>, Vec<String>, Option<PathBuf>)>,
     /// Columnas laterales de la distribución "columnas".
     miller: Miller,
+    /// Estado de la integración con Windows (se lee al abrir Aspecto).
+    integration: Option<rx_win::integration::Status>,
+    /// Comprimido que se está viendo por dentro: (archivo, su carpeta temporal).
+    archive_view: Option<(PathBuf, PathBuf)>,
 }
 
 impl ExplorerApp {
@@ -194,7 +198,11 @@ impl ExplorerApp {
             skin_list: None,
             applied_fonts: None,
             miller: Miller::default(),
+            archive_view: None,
+            integration: None,
         };
+        // Copias temporales de comprimidos de hace más de un día: fuera, sin bloquear.
+        let _ = std::thread::Builder::new().name("limpieza".into()).spawn(crate::archive_cache::clean_old);
         app.install_fonts(&cc.egui_ctx);
         app.tab.view = view_of(app.skin.skin.layout.default_view);
         app.skin_watch.set(app.skin.dir.as_deref());
@@ -234,7 +242,12 @@ impl ExplorerApp {
 
     /// Título de la ventana, carpeta vigilada y vista previa tras cambiar de sitio o de pestaña.
     fn after_location_change(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(ViewportCommand::Title(format!("{} — Rust Explorer", self.tab.title())));
+        // Dentro de un comprimido, el título dice su nombre (no el de la carpeta temporal).
+        let title = match (&self.archive_view, self.tab.location().as_path()) {
+            (Some((archive, root)), Some(p)) if p == root.as_path() => archive.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            _ => self.tab.title(),
+        };
+        ctx.send_viewport_cmd(ViewportCommand::Title(format!("{title} — Rust Explorer")));
         self.watch.set(self.tab.location().as_path());
         self.preview = None;
     }
@@ -411,6 +424,8 @@ impl ExplorerApp {
                 let path = dir.join(&*entry.name);
                 if entry.is_dir() {
                     self.apply(Action::Navigate(Location::Path(path)), ctx);
+                } else if crate::archive_cache::opens_inside(&entry.name) {
+                    self.browse_archive(path, ctx);
                 } else {
                     self.workers.open_file(path);
                 }
@@ -553,6 +568,65 @@ impl ExplorerApp {
                         Err(e) => self.notify(format!("No se pudo crear {}: {e}", dir.display())),
                     }
                 }
+            }
+            Action::Extract(archives) => {
+                for archive in archives {
+                    let dest = rx_core::archive::extract_dest(&archive);
+                    self.jobs.submit(JobKind::Extract { archive, dest, browse: false });
+                }
+            }
+            Action::CompressZip => {
+                let Some(dir) = self.current_dir() else { return };
+                let (names, _) = self.tab.selection_names();
+                if names.is_empty() {
+                    return;
+                }
+                // Nombre: el del elemento si es uno, el de la carpeta si son varios.
+                let base = if names.len() == 1 {
+                    let n = &names[0];
+                    n.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map_or(n.as_str(), |(s, _)| s).to_string()
+                } else {
+                    dir.file_name().map_or("Archivos".into(), |n| n.to_string_lossy().into_owned())
+                };
+                let dest = rx_core::ops::unique_path(&dir, &format!("{base}.zip"), rx_core::ops::NameStyle::Numbered);
+                self.jobs.submit(JobKind::CompressZip { dir, names, dest });
+            }
+            Action::OpenWith(path) => {
+                if let Some(hwnd) = self.hwnd
+                    && let Err(e) = rx_win::shellmenu::open_with(hwnd, &path)
+                {
+                    self.notify(format!("Abrir con: {e}"));
+                }
+            }
+            Action::Properties(paths) => {
+                if let Some(hwnd) = self.hwnd
+                    && let Err(e) = rx_win::shellmenu::properties(hwnd, &paths)
+                {
+                    self.notify(format!("Propiedades: {e}"));
+                }
+            }
+            Action::ShellMenu(paths) => {
+                let (Some(hwnd), Some(dir)) = (self.hwnd, self.current_dir()) else { return };
+                match rx_win::shellmenu::context_menu(hwnd, &dir, &paths) {
+                    Ok(rx_win::shellmenu::MenuOutcome::Rename) => self.apply(Action::StartRename, ctx),
+                    Ok(rx_win::shellmenu::MenuOutcome::Done) => {}
+                    Err(e) => self.notify(format!("Menú de Windows: {e}")),
+                }
+                // El menú es modal y Windows se queda el "soltar" del botón: lo devolvemos a egui.
+                self.release_pointer = true;
+            }
+            Action::SetIntegration(which, on) => {
+                let reg = rx_win::integration::Registry::default();
+                let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| match which {
+                    views::Integration::FolderMenu => reg.set_folder_menu(&exe, on),
+                    views::Integration::DefaultFolders => reg.set_default_folders(&exe, on),
+                    views::Integration::WinE => reg.set_win_e(&exe, on),
+                });
+                match result {
+                    Ok(()) => self.notify(if on { "Integración activada".into() } else { "Integración quitada".into() }),
+                    Err(e) => self.notify(format!("No se pudo cambiar: {e}")),
+                }
+                self.integration = None; // se vuelve a leer
             }
             Action::ResetAppearance => self.appearance = Appearance::from_skin(&self.skin.skin),
             Action::FilterChanged => {
@@ -744,6 +818,20 @@ impl ExplorerApp {
         self.applied_fonts = Some(key);
     }
 
+    /// Abre un comprimido "por dentro": lo extrae en una carpeta temporal (o usa
+    /// la que ya hay) y navega a ella. Ver `archive_cache`.
+    fn browse_archive(&mut self, archive: PathBuf, ctx: &egui::Context) {
+        let dir = crate::archive_cache::dir_for(&archive);
+        if crate::archive_cache::is_ready(&dir) {
+            self.archive_view = Some((archive, dir.clone()));
+            self.apply(Action::Navigate(Location::Path(dir)), ctx);
+        } else {
+            // Una copia a medias (se cortó antes) se rehace desde cero.
+            let _ = std::fs::remove_dir_all(&dir);
+            self.jobs.submit(JobKind::Extract { archive, dest: dir, browse: true });
+        }
+    }
+
     fn current_dir(&self) -> Option<PathBuf> {
         self.tab.location().as_path().map(|p| p.to_path_buf())
     }
@@ -847,6 +935,11 @@ impl ExplorerApp {
         self.conflicts.retain(|(job, ..)| *job != id);
         if let Some(record) = result.undo {
             self.undo.push(record);
+        }
+        if let Some((archive, dir)) = result.browse {
+            self.archive_view = Some((archive, dir.clone()));
+            self.apply(Action::Navigate(Location::Path(dir)), ctx);
+            return;
         }
         if result.cancelled {
             self.notify("Operación cancelada".into());
@@ -1071,7 +1164,7 @@ impl ExplorerApp {
     /// Diálogos modales: un conflicto (de uno en uno), la confirmación de borrado
     /// definitivo y la lista de errores.
     fn dialogs(&mut self, ctx: &egui::Context) {
-        let g = Ui2 { icons: &mut self.icons, palette: &self.palette };
+        let g = Ui2 { icons: &mut self.icons, palette: &self.palette, show_hidden: self.show_hidden };
         if let Some((id, conflict, reply)) = self.conflicts.front() {
             let title = self.jobs.views.iter().find(|v| v.id == *id).map(|v| v.title.clone()).unwrap_or_default();
             if let Some(answer) = views::dialogs::conflict(ctx, &g, conflict, &mut self.conflict_apply_all, &title) {
@@ -1153,7 +1246,7 @@ impl eframe::App for ExplorerApp {
         let mut actions = Vec::new();
         let mut visible_rows = 0;
         let palette = self.palette;
-        let mut g = Ui2 { icons: &mut self.icons, palette: &palette };
+        let mut g = Ui2 { icons: &mut self.icons, palette: &palette, show_hidden: self.show_hidden };
 
         // Pestañas: solo se muestra la tira si hay más de una (menos ruido).
         if self.tabs.len() > 1 {
@@ -1232,6 +1325,28 @@ impl eframe::App for ExplorerApp {
                 });
         }
 
+        // Aviso al ver un comprimido por dentro.
+        if let Some((archive, root)) = &self.archive_view
+            && self.tab.location().as_path().is_some_and(|p| p.starts_with(root))
+        {
+                let name = archive.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let archive = archive.clone();
+                egui::Panel::top("archive-banner")
+                    .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 6)).fill(palette.selection))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(format!("Contenido de «{name}»")).strong());
+                            ui.label(
+                                egui::RichText::new("Es una copia temporal: lo que cambies aquí no se guarda en el archivo comprimido.")
+                                    .color(palette.text_dim),
+                            );
+                            if ui.button("Extraer todo").clicked() {
+                                actions.push(Action::Extract(vec![archive.clone()]));
+                            }
+                        });
+                    });
+        }
+
         egui::CentralPanel::no_frame().show(ui, |ui| {
             // Archivos que otra app arrastra sobre la ventana: marco de color.
             if in_folder && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
@@ -1297,8 +1412,13 @@ impl eframe::App for ExplorerApp {
             });
         });
 
+        if !self.show_settings {
+            self.integration = None;
+        }
         if self.show_settings {
-            views::settings::show(&ctx, &mut self.show_settings, &mut self.appearance, &self.skin.skin.meta.name, &mut actions);
+            // Leer el registro es rápido (memoria del sistema), y solo se hace al abrir la ventana.
+            let integration = *self.integration.get_or_insert_with(|| rx_win::integration::Registry::default().status());
+            views::settings::show(&ctx, &mut self.show_settings, &mut self.appearance, &self.skin.skin.meta.name, Some(integration), &mut actions);
         }
         if self.show_skins {
             let dark = self.applied_style.is_none_or(|s| s.0);

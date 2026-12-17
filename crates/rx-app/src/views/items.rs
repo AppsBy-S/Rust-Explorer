@@ -58,6 +58,13 @@ pub fn interact(ui: &Ui, tab: &mut Tab, idx: u32, resp: &Response, dir: Option<&
     if resp.double_clicked() {
         actions.push(Action::Open(idx));
     }
+    // Clic derecho: si el elemento no estaba seleccionado, se selecciona solo él.
+    if resp.secondary_clicked() && !tab.selection.items.contains(&idx) {
+        tab.selection.select_only(idx);
+    }
+    if let Some(dir) = dir {
+        resp.context_menu(|ui| super::menu::item(ui, tab, idx, dir, actions));
+    }
     // Clic central sobre una carpeta: abrirla en una pestaña nueva (como en el navegador).
     if resp.middle_clicked()
         && is_dir

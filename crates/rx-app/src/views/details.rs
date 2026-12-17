@@ -6,6 +6,7 @@
 //! desplazamiento se calcula con `filas × altura`, sin crear las filas.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use egui::{Align2, CursorIcon, FontId, Id, Rect, Sense, Stroke, Ui, Vec2, pos2};
 use rx_core::{FileKind, SortKey, format};
@@ -42,6 +43,10 @@ pub fn show(
     let bg = ui.interact(ui.available_rect_before_wrap(), Id::unique("details-bg"), Sense::click());
     if bg.clicked() {
         tab.selection.clear();
+    }
+    if let Some(d) = tab.location().as_path().map(Path::to_path_buf) {
+        let show_hidden = g.show_hidden;
+        bg.context_menu(|ui| super::menu::background(ui, tab, &d, show_hidden, actions));
     }
 
     let mut area = egui::ScrollArea::vertical().id_salt("details").auto_shrink([false, false]);

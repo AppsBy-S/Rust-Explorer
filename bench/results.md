@@ -52,3 +52,33 @@ Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 9.4 MB.
 | 100 | 111 / 118 | 111 / 118 | 111 / 118 | 81.5 / 81.7 | 153.0 |
 | 5000 | 113 / 119 | 113 / 119 | 158 / 162 | 82.1 / 83.0 | 153.6 |
 | 50000 | 114 / 120 | 120 / 190 | 200 / 204 | 84.5 / 85.3 | 155.4 |
+
+## 2026-12-17 — sin etiqueta
+
+Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 9.8 MB.
+
+| Archivos | 1.er fotograma ms (mediana / p95) | 1.er contenido ms | Listado completo ms | RAM privada MB | Conjunto de trabajo MB |
+|---|---|---|---|---|---|
+| 100 | 256 / 756 | 256 / 756 | 256 / 756 | 80.0 / 80.5 | 151.7 |
+| 5000 | 705 / 749 | 718 / 776 | 743 / 792 | 79.8 / 80.7 | 151.5 |
+| 50000 | 244 / 761 | 301 / 761 | 326 / 840 | 83.2 / 83.6 | 155.0 |
+
+## 2026-12-17 — sin etiqueta
+
+Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 9.8 MB.
+
+| Archivos | 1.er fotograma ms (mediana / p95) | 1.er contenido ms | Listado completo ms | RAM privada MB | Conjunto de trabajo MB |
+|---|---|---|---|---|---|
+| 100 | 264 / 751 | 264 / 751 | 264 / 751 | 79.6 / 80.2 | 151.4 |
+| 5000 | 733 / 752 | 733 / 783 | 774 / 798 | 80.1 / 80.6 | 151.9 |
+| 50000 | 244 / 772 | 298 / 798 | 328 / 854 | 83.3 / 83.6 | 154.9 |
+
+## 2026-12-17 — sin etiqueta
+
+Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 9.8 MB.
+
+| Archivos | 1.er fotograma ms (mediana / p95) | 1.er contenido ms | Listado completo ms | RAM privada MB | Conjunto de trabajo MB |
+|---|---|---|---|---|---|
+| 100 | 231 / 748 | 231 / 748 | 231 / 748 | 80.0 / 80.4 | 151.7 |
+| 5000 | 739 / 772 | 739 / 799 | 777 / 817 | 80.2 / 80.9 | 151.9 |
+| 50000 | 257 / 746 | 325 / 819 | 356 / 825 | 82.9 / 83.9 | 154.3 |

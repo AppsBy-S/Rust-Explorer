@@ -13,6 +13,7 @@ pub mod details;
 pub mod dialogs;
 pub mod grid;
 pub mod items;
+pub mod menu;
 pub mod miller;
 pub mod preview;
 pub mod tabs;
@@ -83,6 +84,16 @@ pub enum Action {
     OpenSkinsFolder,
     /// Volver al material, tema y efectos que trae la skin.
     ResetAppearance,
+    /// Extraer cada archivo comprimido en su propia carpeta nueva.
+    Extract(Vec<PathBuf>),
+    /// Comprimir la selección en un ZIP en la misma carpeta.
+    CompressZip,
+    OpenWith(PathBuf),
+    Properties(Vec<PathBuf>),
+    /// Menú clásico de Windows sobre esos elementos (vacío: sobre la carpeta actual).
+    ShellMenu(Vec<PathBuf>),
+    /// Encender o apagar una parte de la integración con Windows (Fase 5).
+    SetIntegration(Integration, bool),
 }
 
 /// Lo que se arrastra dentro de la app (egui lo guarda mientras dura el arrastre).
@@ -95,10 +106,20 @@ pub fn drop_kind(sources: &[PathBuf], dest: &std::path::Path, m: egui::Modifiers
     if !m.ctrl && (m.shift || same_volume) { TransferKind::Move } else { TransferKind::Copy }
 }
 
+/// Las tres partes de la integración con Windows (ver `rx_win::integration`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Integration {
+    FolderMenu,
+    DefaultFolders,
+    WinE,
+}
+
 /// Lo que todas las vistas necesitan para dibujar.
 pub struct Ui2<'a> {
     pub icons: &'a mut IconCache,
     pub palette: &'a Palette,
+    /// Para marcar "Mostrar archivos ocultos" en el menú del clic derecho.
+    pub show_hidden: bool,
 }
 
 /// Botón cuadrado con un icono, al estilo de la barra del Explorador.

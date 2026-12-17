@@ -77,6 +77,8 @@ Para comparar con el backend wgpu: `cargo build --release -p rx-app --features w
 | Alt+P | Panel de vista previa |
 | Ctrl+Mayús+6 / 5 / 2 | Vista de detalles / lista / iconos grandes |
 | Escribir letras | Saltar al primer nombre que empiece así |
+| Clic derecho | Menú con extraer, comprimir, abrir con, propiedades y «Más opciones» (menú de Windows) |
+| Doble clic en RAR/ZIP/7z | Ver el contenido dentro del explorador |
 
 ## Estructura
 

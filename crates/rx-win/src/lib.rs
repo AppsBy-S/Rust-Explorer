@@ -22,9 +22,11 @@ pub mod backdrop;
 pub mod clipboard;
 pub mod dragdrop;
 pub mod fileops;
+pub mod integration;
 pub mod drives;
 pub mod process;
 pub mod shell;
+pub mod shellmenu;
 pub mod thumbnail;
 pub mod time;
 

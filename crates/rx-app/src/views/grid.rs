@@ -45,6 +45,10 @@ pub fn show(ui: &mut Ui, g: &mut Ui2, tab: &mut Tab, thumbs: &mut Thumbs, one_co
     if bg.clicked() {
         tab.selection.clear();
     }
+    if let Some(d) = tab.location().as_path().map(Path::to_path_buf) {
+        let show_hidden = g.show_hidden;
+        bg.context_menu(|ui| super::menu::background(ui, tab, &d, show_hidden, actions));
+    }
 
     let mut area = egui::ScrollArea::vertical().id_salt(("grid", icons)).auto_shrink([false, false]);
     let state_id = Id::unique(("grid-scroll", icons));
