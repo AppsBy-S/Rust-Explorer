@@ -29,4 +29,5 @@ Hecho:
 Medidas (mediana): primer fotograma 107 ms, contenido de 50.000 archivos en 185 ms, RAM 80–84 MB.
 Detalles y análisis en [bench/results.md](bench/results.md).
 
-Pendiente de decidir: el objetivo de < 80 MB (unos 60 MB son del driver de OpenGL).
+Decisión sobre la RAM (17/12/2026): se mantiene OpenGL. El objetivo pasa a ser "unos 80 MB", porque
+unos 60 MB son el coste fijo de abrir un contexto OpenGL. Se descartó probar Direct3D 11 o el dibujo por CPU.
