@@ -186,7 +186,7 @@ fn folders_merge_and_ask_per_file() {
 fn cannot_copy_folder_into_itself() {
     let (_root, src, _dst, trash) = setup();
     fs::create_dir(src.join("f")).unwrap();
-    let out = ops::transfer(TransferKind::Copy, &[src.clone()], &src.join("f"), &mut TestHost::new(&trash));
+    let out = ops::transfer(TransferKind::Copy, std::slice::from_ref(&src), &src.join("f"), &mut TestHost::new(&trash));
     assert_eq!(out.errors.len(), 1);
 }
 

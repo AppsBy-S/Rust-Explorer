@@ -4,6 +4,7 @@
 //! para que la Fase 3 (pestañas) sea añadir un `Vec<Tab>`.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use rx_core::nav::{History, Location};
@@ -134,6 +135,18 @@ pub struct Tab {
     pub scroll_to_focus: bool,
     /// Modo edición de la barra de direcciones (texto en vez de migas de pan).
     pub address_edit: Option<String>,
+    /// Renombrado en curso dentro de una fila (F2).
+    pub rename: Option<RenameEdit>,
+}
+
+/// Estado del cuadro de texto de renombrar.
+pub struct RenameEdit {
+    /// Entrada que se renombra (índice en `Listing::entries`).
+    pub entry: u32,
+    pub text: String,
+    /// `true` hasta el primer fotograma: entonces se le da el foco y se selecciona
+    /// el nombre sin la extensión (como hace Windows).
+    pub fresh: bool,
 }
 
 impl Tab {
@@ -146,11 +159,31 @@ impl Tab {
             columns: Columns::default(),
             scroll_to_focus: false,
             address_edit: None,
+            rename: None,
         }
     }
 
     pub fn location(&self) -> &Location {
         self.history.current()
+    }
+
+    /// Rutas completas de los elementos seleccionados, en el orden en que se ven.
+    pub fn selected_paths(&self) -> Vec<PathBuf> {
+        let Some(dir) = self.location().as_path() else { return Vec::new() };
+        self.listing
+            .order
+            .iter()
+            .filter(|i| self.selection.items.contains(i))
+            .map(|&i| dir.join(&*self.listing.entries[i as usize].name))
+            .collect()
+    }
+
+    /// Empieza a renombrar una entrada.
+    pub fn start_rename(&mut self, entry: u32) {
+        let text = self.listing.entries[entry as usize].name.to_string();
+        self.selection.select_only(entry);
+        self.scroll_to_focus = true;
+        self.rename = Some(RenameEdit { entry, text, fresh: true });
     }
 
     /// Clic en una cabecera: misma columna → invierte; otra → ascendente

@@ -27,6 +27,6 @@ pub mod process;
 pub mod shell;
 pub mod time;
 
-pub use backdrop::{Material, set_backdrop};
+pub use backdrop::{Material, hwnd_of, set_backdrop};
 pub use drives::{DriveInfo, DriveKind, list_drives};
 pub use shell::{ComGuard, KnownFolder, known_folder, open_default, type_name};

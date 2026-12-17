@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 | Plan: arquitectura, framework, carpetas, formato de skin | ✅ Aprobada ([PLAN.md](PLAN.md)) |
 | 1 | Esqueleto rápido: ventana con vidrio, panel lateral, migas de pan, vista de detalles virtualizada, navegación, barra de estado | ✅ Terminada (ver abajo) |
-| 2 | Operaciones de archivos: copiar/cortar/pegar, renombrar, papelera, cola en segundo plano, arrastrar y soltar, deshacer | ⚪ Pendiente |
+| 2 | Operaciones de archivos: copiar/cortar/pegar, renombrar, papelera, cola en segundo plano, arrastrar y soltar, deshacer | ✅ Terminada (ver abajo) |
 | 3 | Comodidad: pestañas, vistas, miniaturas, vista previa, búsqueda, ocultos, atajos, vigilancia en vivo | ⚪ Pendiente |
 | 4 | Skins: formato, recarga en caliente, distribuciones clasica/columnas/minimal, 6 skins incluidas, `SKINS.md` | ⚪ Pendiente |
 | 5 | Integración con Windows (opcional y reversible): menú nativo, abrir con, propiedades, Win+E | ⚪ Pendiente |
@@ -31,3 +31,41 @@ Detalles y análisis en [bench/results.md](bench/results.md).
 
 Decisión sobre la RAM (17/12/2026): se mantiene OpenGL. El objetivo pasa a ser "unos 80 MB", porque
 unos 60 MB son el coste fijo de abrir un contexto OpenGL. Se descartó probar Direct3D 11 o el dibujo por CPU.
+
+## Fase 2 — resultado
+
+Hecho:
+
+- Barra de comandos: Nueva carpeta, Cortar, Copiar, Pegar, Cambiar nombre, Eliminar y Deshacer.
+- Copiar, cortar y pegar con el portapapeles de Windows: se puede copiar en el Explorador y pegar aquí, y al revés.
+- Renombrar en la propia fila (F2), con el nombre seleccionado sin la extensión. Valida nombres no válidos en Windows.
+- Supr envía a la papelera. Mayús+Supr borra definitivamente, tras una confirmación con "Cancelar" por defecto.
+- Cola de operaciones en dos hilos: uno para las largas (copiar, mover, borrar) y otro para las rápidas
+  (renombrar, crear, deshacer), para que un renombrado no espere a una copia de 10 GB.
+- Panel de progreso con barra, "x de y" y botón de cancelar. La cancelación corta también a mitad de un archivo
+  y no deja copias a medias.
+- Conflictos: Reemplazar (el archivo existente va a la papelera, no se pierde), Conservar ambos ("nombre (2)")
+  u Omitir, con "hacer lo mismo con todos".
+- Deshacer (Ctrl+Z) para renombrar, mover y crear carpeta. Deshacer "crear" manda la carpeta a la papelera.
+  Si el disco ha cambiado entretanto (alguien creó otro archivo con ese nombre), no deshace y avisa.
+- Arrastrar y soltar: sobre una carpeta de la lista o del panel lateral (mismo disco mueve, otro disco copia,
+  Ctrl copia, Mayús mueve), desde otras apps a la carpeta actual, y desde la lista hacia otras apps.
+- 18 tests nuevos (16 del núcleo en carpetas temporales con papelera simulada, 2 de la copia nativa).
+
+Decisiones:
+
+- **Papelera sin el crate `trash`**: está sin mantenimiento. Usamos directamente `IFileOperation` de Windows,
+  que es lo mismo que hace ese crate por dentro, con una bandera extra (`FOF_WANTNUKEWARNING`) para que
+  Windows avise si algo no cabe en la papelera, en vez de borrarlo para siempre en silencio.
+- **Copia con `CopyFileExW`** (la de Windows) en lugar de leer y escribir a mano: conserva atributos y fechas,
+  es más rápida en red y permite cancelar a mitad de archivo.
+
+Probado a mano: F2 y renombrar en la fila. Pendiente de probar por el usuario: clics en la barra de comandos,
+arrastrar y soltar, portapapeles con el Explorador, papelera y el diálogo de conflictos (no los automatizo para no
+tocar la papelera ni el portapapeles reales).
+
+Medidas (mediana): sin cambios respecto a la Fase 1 (primer fotograma 106–110 ms, 50.000 archivos en 187 ms,
+RAM 81–84 MB).
+
+Pendiente para la Fase 3: la vista se recarga tras cada operación. Con la vigilancia en vivo (`notify`) se
+actualizará sola, también cuando otro programa cambie la carpeta.

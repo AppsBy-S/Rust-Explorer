@@ -9,7 +9,7 @@
 //! Usamos el crate `window-vibrancy` (de los autores de Tauri), que llama a
 //! `DwmSetWindowAttribute` por nosotros. No usa webviews: solo necesita el HWND.
 
-use raw_window_handle::HasWindowHandle;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Material {
@@ -43,4 +43,13 @@ pub fn set_backdrop(window: &impl HasWindowHandle, material: Material, dark: boo
         Material::Solid => Ok(()),
     };
     result.map_err(|e| e.to_string())
+}
+
+/// El HWND (identificador de ventana de Win32) de la ventana de la app, como
+/// número. Lo necesita el portapapeles: Windows exige un "dueño" al escribir.
+pub fn hwnd_of(window: &impl HasWindowHandle) -> Option<isize> {
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
 }

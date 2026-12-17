@@ -50,7 +50,7 @@ medianas y el p95 a [bench/results.md](bench/results.md):
 
 Para comparar con el backend wgpu: `cargo build --release -p rx-app --features wgpu`.
 
-## Atajos de teclado (Fase 1)
+## Atajos de teclado
 
 | Atajo | Acción |
 |---|---|
@@ -62,6 +62,13 @@ Para comparar con el backend wgpu: `cargo build --release -p rx-app --features w
 | Ctrl+A | Seleccionar todo |
 | Intro, doble clic | Abrir (carpeta: entrar; archivo: app predeterminada) |
 | Esc | Quitar la selección |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copiar / cortar / pegar archivos (compatible con el Explorador) |
+| F2 | Cambiar nombre (Intro confirma, Esc cancela) |
+| Supr | Enviar a la papelera |
+| Mayús+Supr | Eliminar definitivamente (pide confirmación) |
+| Ctrl+Mayús+N | Nueva carpeta |
+| Ctrl+Z | Deshacer el último renombrado, movimiento o carpeta creada |
+| Arrastrar | Sobre una carpeta: mismo disco mueve, otro disco copia; Ctrl copia, Mayús mueve |
 
 ## Estructura
 

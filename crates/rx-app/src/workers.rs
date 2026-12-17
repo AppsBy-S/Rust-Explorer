@@ -17,7 +17,10 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::Context;
 use rx_core::{Entry, ListOptions, ListSummary};
+use rx_core::ops::{Conflict, ConflictChoice, Progress};
 use rx_win::DriveInfo;
+
+use crate::jobs::JobResult;
 
 /// Lo que los hilos de fondo cuentan a la interfaz.
 pub enum Event {
@@ -33,6 +36,13 @@ pub enum Event {
     Drives(Vec<DriveInfo>),
     /// Mensaje para mostrar al usuario (por ejemplo, un archivo que no se abrió).
     Notice(String),
+    /// Progreso de una operación de archivos (ver `jobs.rs`).
+    JobProgress { id: u64, progress: Progress },
+    /// Una operación pregunta qué hacer con un conflicto y espera la respuesta en `reply`.
+    JobConflict { id: u64, conflict: Conflict, reply: Sender<(ConflictChoice, bool)> },
+    JobDone { id: u64, result: JobResult },
+    /// Terminó un arrastre de archivos hacia otra app.
+    DragOutDone(Result<rx_win::dragdrop::DragResult, String>),
 }
 
 /// Peticiones al hilo del shell (vive mientras vive la app).
@@ -120,6 +130,25 @@ impl Workers {
             })
             .expect("crear hilo de listado");
         generation
+    }
+
+    /// Un emisor del canal de eventos, para otros módulos (la cola de operaciones).
+    pub fn sender(&self) -> Sender<Event> {
+        self.tx.clone()
+    }
+
+    /// Arrastra archivos hacia otra app en un hilo propio (la llamada de Windows
+    /// no vuelve hasta que se suelta el ratón).
+    pub fn drag_out(&self, paths: Vec<PathBuf>) {
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::Builder::new()
+            .name("drag-out".into())
+            .spawn(move || {
+                let _ = tx.send(Event::DragOutDone(rx_win::dragdrop::drag_files_out(&paths)));
+                ctx.request_repaint();
+            })
+            .expect("crear hilo de arrastre");
     }
 
     /// Pide el nombre de tipo de una extensión (una sola vez por extensión).

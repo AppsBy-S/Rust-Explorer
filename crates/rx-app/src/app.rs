@@ -8,21 +8,25 @@
 //! egui solo ejecuta este ciclo cuando pasa algo (ratón, teclado, un hilo que
 //! pide `request_repaint`). Con la ventana quieta, el proceso duerme.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Frame, Key, Margin, PointerButton, Theme, ThemePreference, Ui, ViewportCommand};
 use rx_core::ListOptions;
 use rx_core::nav::Location;
+use rx_core::ops::{Conflict, TransferKind};
+use rx_core::undo::UndoStack;
 use rx_win::{DriveInfo, KnownFolder, Material};
 
 use crate::Args;
 use crate::bench::Bench;
 use crate::icons::IconCache;
+use crate::jobs::{JobKind, JobResult, Jobs};
+use crate::views::dialogs::ConflictAnswer;
 use crate::state::{Listing, Tab};
 use crate::theme::{self, Appearance, Palette, ThemeChoice};
-use crate::views::{self, Action, Ui2};
+use crate::views::{self, Action, DragPayload, Ui2};
 use crate::workers::{Event, Workers};
 
 pub struct ExplorerApp {
@@ -39,8 +43,24 @@ pub struct ExplorerApp {
     drives: Vec<DriveInfo>,
     quick: Vec<(KnownFolder, PathBuf)>,
     notice: Option<(String, Instant)>,
-    /// Al subir de carpeta, seleccionamos la carpeta de la que venimos (como Windows).
-    pending_focus: Option<String>,
+    /// Nombres a seleccionar en cuanto aparezcan en el listado: la carpeta de la
+    /// que venimos al subir (como Windows), o lo recién pegado / renombrado.
+    pending_select: Vec<String>,
+    /// Nombre a poner en modo renombrar en cuanto aparezca (tras "Nueva carpeta").
+    pending_rename: Option<String>,
+    jobs: Jobs,
+    undo: UndoStack,
+    /// Conflictos esperando respuesta, en orden de llegada (uno visible a la vez).
+    conflicts: VecDeque<(u64, Conflict, crossbeam_channel::Sender<ConflictAnswer>)>,
+    conflict_apply_all: bool,
+    /// Rutas pendientes de confirmar para Mayús+Supr.
+    confirm_delete: Option<Vec<PathBuf>>,
+    /// Errores de la última operación para mostrar en un diálogo.
+    op_errors: Option<Vec<String>>,
+    hwnd: Option<isize>,
+    /// Tras arrastrar hacia otra app, Windows se queda el "soltar" del ratón:
+    /// se lo reinyectamos a egui para que no crea que el botón sigue pulsado.
+    release_pointer: bool,
     show_settings: bool,
     last_ppp: f32,
     bench: Option<Bench>,
@@ -60,8 +80,19 @@ impl ExplorerApp {
             Some(p) => Location::Path(p),
             None => Location::Home,
         };
+        let workers = Workers::new(cc.egui_ctx.clone());
+        let jobs = Jobs::new(cc.egui_ctx.clone(), workers.sender());
         let mut app = Self {
-            workers: Workers::new(cc.egui_ctx.clone()),
+            workers,
+            jobs,
+            undo: UndoStack::default(),
+            conflicts: VecDeque::new(),
+            conflict_apply_all: false,
+            confirm_delete: None,
+            op_errors: None,
+            hwnd: None,
+            release_pointer: false,
+            pending_rename: None,
             tab: Tab::new(start),
             icons: IconCache::default(),
             appearance: Appearance::default(),
@@ -72,7 +103,7 @@ impl ExplorerApp {
             drives: Vec::new(),
             quick,
             notice: None,
-            pending_focus: None,
+            pending_select: Vec::new(),
             show_settings: false,
             last_ppp: 0.0,
             bench: args.bench_out.map(|out| Bench::new(out, startup_ms)),
@@ -86,6 +117,7 @@ impl ExplorerApp {
     fn load_current(&mut self, ctx: &egui::Context) {
         self.tab.selection.clear();
         self.tab.address_edit = None;
+        self.tab.rename = None;
         // Clonamos la ubicación para no tener prestado `self.tab` mientras lo modificamos.
         let title = match self.tab.location().clone() {
             Location::Path(path) => {
@@ -108,27 +140,22 @@ impl ExplorerApp {
         ctx.send_viewport_cmd(ViewportCommand::Title(format!("{title} — Rust Explorer")));
     }
 
-    fn drain_events(&mut self) {
+    fn drain_events(&mut self, ctx: &egui::Context) {
         // `try_iter` no bloquea: recoge lo que haya ahora mismo y sigue.
         while let Ok(event) = self.workers.rx.try_recv() {
             match event {
                 Event::Batch { generation, entries } if generation == self.tab.listing.generation => {
                     let from = self.tab.listing.entries.len();
                     self.tab.listing.push_batch(entries, self.tab.sort);
-                    if let Some(name) = &self.pending_focus
-                        && let Some(pos) = self.tab.listing.entries[from..].iter().position(|e| &*e.name == name)
-                    {
-                        self.tab.selection.select_only((from + pos) as u32);
-                        self.tab.scroll_to_focus = true;
-                        self.pending_focus = None;
-                    }
+                    self.apply_pending(from);
                 }
                 Event::Done { generation, elapsed, summary } if generation == self.tab.listing.generation => {
                     self.tab.listing.loading = false;
                     self.tab.listing.hidden = summary.hidden_skipped;
                     self.tab.listing.elapsed = Some(elapsed);
                     self.tab.scroll_to_focus = true;
-                    self.pending_focus = None;
+                    self.pending_select.clear();
+                    self.pending_rename = None;
                 }
                 Event::Failed { generation, error } if generation == self.tab.listing.generation => {
                     self.tab.listing.loading = false;
@@ -141,6 +168,18 @@ impl ExplorerApp {
                 }
                 Event::Drives(d) => self.drives = d,
                 Event::Notice(text) => self.notice = Some((text, Instant::now())),
+                Event::JobProgress { id, progress } => self.jobs.on_progress(id, progress),
+                Event::JobConflict { id, conflict, reply } => self.conflicts.push_back((id, conflict, reply)),
+                Event::JobDone { id, result } => self.job_done(id, result, ctx),
+                Event::DragOutDone(result) => {
+                    self.release_pointer = true;
+                    match result {
+                        // La otra app ha movido los archivos: ya no están aquí.
+                        Ok(rx_win::dragdrop::DragResult::Moved) => self.reload_keeping_selection(ctx),
+                        Ok(_) => {}
+                        Err(e) => self.notice = Some((format!("No se pudo arrastrar: {e}"), Instant::now())),
+                    }
+                }
             }
         }
     }
@@ -148,7 +187,7 @@ impl ExplorerApp {
     fn apply(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::Navigate(loc) => {
-                self.pending_focus = None;
+                self.pending_select.clear();
                 self.tab.history.push(loc);
                 self.load_current(ctx);
             }
@@ -164,16 +203,10 @@ impl ExplorerApp {
             }
             Action::Up => {
                 if let Some(parent) = self.tab.location().parent() {
-                    self.pending_focus = self
-                        .tab
-                        .location()
-                        .as_path()
-                        .and_then(|p| p.file_name())
-                        .map(|n| n.to_string_lossy().into_owned());
-                    let focus = self.pending_focus.take();
+                    let child = self.tab.location().as_path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
                     self.tab.history.push(parent);
                     self.load_current(ctx);
-                    self.pending_focus = focus;
+                    self.pending_select = child.into_iter().collect();
                 }
             }
             Action::Refresh => self.load_current(ctx),
@@ -187,11 +220,172 @@ impl ExplorerApp {
                     self.workers.open_file(path);
                 }
             }
+
+            // --- Operaciones de archivos: se encolan; la interfaz no espera ---
+            Action::NewFolder => {
+                if let Some(dir) = self.current_dir() {
+                    self.jobs.submit(JobKind::CreateFolder { dir });
+                }
+            }
+            Action::ToClipboard { cut } => {
+                let paths = self.tab.selected_paths();
+                if paths.is_empty() {
+                    return;
+                }
+                let Some(hwnd) = self.hwnd else { return };
+                match rx_win::clipboard::set_files(hwnd, &paths, cut) {
+                    Ok(()) => {
+                        let verb = if cut { "cortados" } else { "copiados" };
+                        self.notify(format!("{} elementos {verb} al portapapeles", paths.len()));
+                    }
+                    Err(e) => self.notify(format!("No se pudo usar el portapapeles: {e}")),
+                }
+            }
+            Action::Paste => {
+                let Some(dir) = self.current_dir() else { return };
+                // Leer el portapapeles es memoria compartida con otros programas, no
+                // disco: es inmediato y se puede hacer en el hilo de la interfaz.
+                match rx_win::clipboard::get_files() {
+                    Some((sources, cut)) if !sources.is_empty() => {
+                        let kind = if cut { TransferKind::Move } else { TransferKind::Copy };
+                        self.jobs.submit(JobKind::Transfer { kind, sources, dest: dir });
+                        // Como Windows: lo cortado solo se pega una vez.
+                        if cut && let Some(hwnd) = self.hwnd {
+                            rx_win::clipboard::clear(hwnd);
+                        }
+                    }
+                    _ => self.notify("No hay archivos en el portapapeles".into()),
+                }
+            }
+            Action::StartRename => {
+                if self.current_dir().is_some()
+                    && let Some(focus) = self.tab.selection.focus
+                {
+                    self.tab.start_rename(focus);
+                }
+            }
+            Action::CommitRename { path, new_name } => {
+                self.jobs.submit(JobKind::Rename { path, new_name });
+            }
+            Action::Delete { permanent } => {
+                let paths = self.tab.selected_paths();
+                if paths.is_empty() {
+                    return;
+                }
+                if permanent {
+                    self.confirm_delete = Some(paths);
+                } else {
+                    self.jobs.submit(JobKind::Recycle { paths });
+                }
+            }
+            Action::Undo => match self.undo.pop() {
+                Some(record) => {
+                    self.jobs.submit(JobKind::Undo(record));
+                }
+                None => self.notify("Nada que deshacer".into()),
+            },
+            Action::Drop { sources, dest, kind } => {
+                // Soltar en la misma carpeta de la que salen, moviendo: no hay nada que hacer.
+                let all_here = sources.iter().all(|s| s.parent() == Some(dest.as_path()));
+                if kind == TransferKind::Move && all_here {
+                    return;
+                }
+                self.jobs.submit(JobKind::Transfer { kind, sources, dest });
+            }
+            Action::DragOut(paths) => self.workers.drag_out(paths),
+        }
+    }
+
+    fn current_dir(&self) -> Option<PathBuf> {
+        self.tab.location().as_path().map(|p| p.to_path_buf())
+    }
+
+    fn notify(&mut self, text: String) {
+        self.notice = Some((text, Instant::now()));
+    }
+
+    /// Tras un lote nuevo del listado: selecciona lo pendiente y arranca el
+    /// renombrado de una carpeta recién creada.
+    fn apply_pending(&mut self, from: usize) {
+        if self.pending_select.is_empty() && self.pending_rename.is_none() {
+            return;
+        }
+        let mut found = Vec::new();
+        let mut rename = None;
+        for (i, e) in self.tab.listing.entries[from..].iter().enumerate() {
+            let idx = (from + i) as u32;
+            if let Some(pos) = self.pending_select.iter().position(|n| **n == *e.name) {
+                self.pending_select.swap_remove(pos);
+                found.push(idx);
+            }
+            if self.pending_rename.as_deref() == Some(&*e.name) {
+                rename = Some(idx);
+            }
+        }
+        let sel = &mut self.tab.selection;
+        for idx in found {
+            sel.items.insert(idx);
+            sel.focus = Some(idx);
+            sel.anchor.get_or_insert(idx);
+            self.tab.scroll_to_focus = true;
+        }
+        if let Some(idx) = rename {
+            self.pending_rename = None;
+            self.tab.start_rename(idx);
+        }
+    }
+
+    /// Vuelve a leer la carpeta actual conservando lo seleccionado.
+    fn reload_keeping_selection(&mut self, ctx: &egui::Context) {
+        let names: Vec<String> = self
+            .tab
+            .selection
+            .items
+            .iter()
+            .map(|&i| self.tab.listing.entries[i as usize].name.to_string())
+            .collect();
+        self.load_current(ctx);
+        self.pending_select = names;
+    }
+
+    /// Una operación ha terminado: deshacer, avisos y recargar la vista.
+    fn job_done(&mut self, id: u64, result: JobResult, ctx: &egui::Context) {
+        self.jobs.on_done(id);
+        // Si quedaba un conflicto de este trabajo (p. ej. se canceló), ya no hace falta.
+        self.conflicts.retain(|(job, ..)| *job != id);
+        if let Some(record) = result.undo {
+            self.undo.push(record);
+        }
+        if result.cancelled {
+            self.notify("Operación cancelada".into());
+        } else if let Some(summary) = result.summary {
+            self.notify(summary);
+        }
+        if !result.errors.is_empty() {
+            self.op_errors = Some(result.errors);
+        }
+
+        // Sin vigilancia de carpetas todavía (llega en la Fase 3 con `notify`),
+        // recargamos la carpeta actual tras cada operación.
+        let Some(dir) = self.current_dir() else { return };
+        let here = |p: &PathBuf| p.parent() == Some(dir.as_path());
+        let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+        let select: Vec<String> = result.select.iter().filter(|p| here(p)).filter_map(name).collect();
+        let rename = result.start_rename.as_ref().filter(|p| here(p)).and_then(name);
+        if select.is_empty() && rename.is_none() {
+            self.reload_keeping_selection(ctx);
+        } else {
+            self.load_current(ctx);
+            self.pending_select = select;
+            self.pending_rename = rename;
         }
     }
 
     /// Atajos de teclado. Solo si ningún campo de texto tiene el foco.
-    fn keyboard(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    /// `was_typing`: había un campo de texto activo al empezar el fotograma. Si el
+    /// Intro o el Esc de este fotograma cerró ese campo (confirmar un nombre, ir a una
+    /// dirección), la tecla ya está usada y no debe abrir ni deseleccionar nada.
+    fn keyboard(&mut self, ctx: &egui::Context, was_typing: bool, actions: &mut Vec<Action>) {
         // Botones laterales del ratón (atrás / adelante), aunque haya un campo activo.
         ctx.input(|i| {
             if i.pointer.button_pressed(PointerButton::Extra1) {
@@ -201,7 +395,7 @@ impl ExplorerApp {
                 actions.push(Action::Forward);
             }
         });
-        if ctx.egui_wants_keyboard_input() {
+        if was_typing || ctx.egui_wants_keyboard_input() {
             return;
         }
         let tab = &mut self.tab;
@@ -210,7 +404,8 @@ impl ExplorerApp {
             let keys: Vec<Key> = [
                 Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End,
                 Key::PageUp, Key::PageDown, Key::Enter, Key::Backspace, Key::F5, Key::F4,
-                Key::L, Key::D, Key::A, Key::Escape,
+                Key::L, Key::D, Key::A, Key::Escape, Key::F2, Key::Delete, Key::C, Key::X, Key::V,
+                Key::Z, Key::N,
             ]
             .into_iter()
             .filter(|&k| i.key_pressed(k))
@@ -232,6 +427,13 @@ impl ExplorerApp {
                     tab.selection.items = tab.listing.order.iter().copied().collect();
                 }
                 Key::Escape => tab.selection.clear(),
+                Key::F2 => actions.push(Action::StartRename),
+                Key::Delete => actions.push(Action::Delete { permanent: m.shift }),
+                Key::C if m.command => actions.push(Action::ToClipboard { cut: false }),
+                Key::X if m.command => actions.push(Action::ToClipboard { cut: true }),
+                Key::V if m.command => actions.push(Action::Paste),
+                Key::Z if m.command => actions.push(Action::Undo),
+                Key::N if m.command && m.shift => actions.push(Action::NewFolder),
                 Key::Enter => {
                     if let Some(f) = tab.selection.focus {
                         actions.push(Action::Open(f));
@@ -299,13 +501,69 @@ impl ExplorerApp {
             self.last_ppp = ppp;
         }
     }
+
+    /// Diálogos modales: un conflicto (de uno en uno), la confirmación de borrado
+    /// definitivo y la lista de errores.
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        let g = Ui2 { icons: &mut self.icons, palette: &self.palette };
+        if let Some((id, conflict, reply)) = self.conflicts.front() {
+            let title = self.jobs.views.iter().find(|v| v.id == *id).map(|v| v.title.clone()).unwrap_or_default();
+            if let Some(answer) = views::dialogs::conflict(ctx, &g, conflict, &mut self.conflict_apply_all, &title) {
+                // Si el trabajo ya terminó (cancelado), nadie escucha: no pasa nada.
+                let _ = reply.send(answer);
+                self.conflicts.pop_front();
+                self.conflict_apply_all = false;
+            }
+        } else if let Some(paths) = &self.confirm_delete {
+            if let Some(confirmed) = views::dialogs::confirm_permanent_delete(ctx, &g, paths) {
+                let paths = self.confirm_delete.take().unwrap_or_default();
+                if confirmed {
+                    self.jobs.submit(JobKind::DeletePermanently { paths });
+                }
+            }
+        } else if let Some(list) = &self.op_errors
+            && views::dialogs::errors(ctx, &g, "Algunos elementos no se pudieron procesar", list)
+        {
+            self.op_errors = None;
+        }
+    }
+
+    /// Arrastrar y soltar con otras aplicaciones.
+    fn external_drag_and_drop(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        // 1. Archivos soltados desde otra app (Explorador, escritorio…) → carpeta actual.
+        //    Regla de Windows: mismo disco = mover, otro disco = copiar.
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if !dropped.is_empty()
+            && let Some(dir) = self.current_dir()
+        {
+            let kind = views::drop_kind(&dropped, &dir, egui::Modifiers::NONE);
+            actions.push(Action::Drop { sources: dropped, dest: dir, kind });
+        }
+
+        // 2. Arrastre desde nuestra lista que sale de la ventana → se lo pasamos a
+        //    Windows (OLE) para que otra app pueda recibirlo.
+        if let Some(payload) = egui::DragAndDrop::payload::<DragPayload>(ctx) {
+            let outside = ctx.input(|i| {
+                let screen = i.content_rect();
+                i.pointer.primary_down() && i.pointer.latest_pos().is_none_or(|p| !screen.contains(p))
+            });
+            if outside {
+                egui::DragAndDrop::clear_payload(ctx);
+                actions.push(Action::DragOut(payload.0.clone()));
+            }
+        }
+    }
 }
 
 impl eframe::App for ExplorerApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.drain_events();
+        let was_typing = ctx.egui_wants_keyboard_input();
+        self.drain_events(&ctx);
         self.sync_appearance(&ctx, frame);
+        if self.hwnd.is_none() {
+            self.hwnd = rx_win::hwnd_of(frame);
+        }
 
         // Fondo: el tinte sobre el material. Con "Sólido" el tinte es opaco.
         let opacity = if self.appearance.material == Material::Solid { 1.0 } else { self.appearance.tint_opacity };
@@ -322,12 +580,30 @@ impl eframe::App for ExplorerApp {
                 views::toolbar::show(ui, &mut g, &mut self.tab, &self.drives, &mut self.show_settings, &mut actions);
             });
 
+        let in_folder = matches!(self.tab.location(), Location::Path(_));
+        let enabled = views::commands::Enabled {
+            in_folder,
+            has_selection: !self.tab.selection.items.is_empty(),
+            single_selection: self.tab.selection.focus.is_some(),
+            can_undo: !self.undo.is_empty(),
+            undo_hint: self.undo.peek().map(|r| r.describe()).unwrap_or_default(),
+        };
+        egui::Panel::top("commands")
+            .frame(Frame::NONE.inner_margin(Margin { left: 8, right: 8, top: 0, bottom: 6 }))
+            .show(ui, |ui| views::commands::show(ui, &mut g, &enabled, &mut actions));
+
         egui::Panel::bottom("status")
             .frame(Frame::NONE.inner_margin(Margin::symmetric(14, 4)))
             .show(ui, |ui| {
                 let notice = self.notice.as_ref().map(|n| n.0.as_str());
                 views::status::show(ui, &g, &self.tab, notice);
             });
+
+        if !self.jobs.views.is_empty() {
+            egui::Panel::bottom("jobs")
+                .frame(Frame::NONE.inner_margin(Margin::symmetric(14, 6)).fill(palette.panel))
+                .show(ui, |ui| views::dialogs::jobs_panel(ui, &mut g, &self.jobs.views));
+        }
 
         egui::Panel::left("sidebar")
             .resizable(true)
@@ -341,6 +617,10 @@ impl eframe::App for ExplorerApp {
             });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
+            // Archivos que otra app arrastra sobre la ventana: marco de color.
+            if in_folder && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+                ui.painter().rect_stroke(ui.max_rect().shrink(2.0), 6, egui::Stroke::new(2.0, palette.accent), egui::StrokeKind::Inside);
+            }
             let content = Frame::NONE.inner_margin(Margin { left: 8, right: 4, top: 4, bottom: 0 });
             content.show(ui, |ui| match self.tab.location().clone() {
                 Location::Home => views::places::home(ui, &mut g, &self.quick, &self.drives, &mut actions),
@@ -370,8 +650,10 @@ impl eframe::App for ExplorerApp {
         if self.show_settings {
             views::settings::show(&ctx, &mut self.show_settings, &mut self.appearance);
         }
+        self.dialogs(&ctx);
+        self.external_drag_and_drop(&ctx, &mut actions);
 
-        self.keyboard(&ctx, &mut actions);
+        self.keyboard(&ctx, was_typing, &mut actions);
         for action in actions {
             self.apply(action, &ctx);
         }
@@ -390,6 +672,45 @@ impl eframe::App for ExplorerApp {
             let done = !self.tab.listing.loading;
             if bench.on_frame(&ctx, visible_rows, done, self.tab.listing.entries.len()) {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Se ejecuta antes de que egui procese la entrada de cada fotograma.
+    ///
+    /// Como desactivamos los atajos de portapapeles de egui (ver `main.rs`), aquí
+    /// los devolvemos **solo cuando se está escribiendo** (barra de direcciones,
+    /// renombrar): Ctrl+C/X/V copian y pegan texto. Con la lista activa, esas
+    /// teclas llegan tal cual a `keyboard()` y copian archivos.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if std::mem::take(&mut self.release_pointer) {
+            // Tras arrastrar hacia otra app, el "soltar" se lo quedó Windows.
+            if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
+                raw.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: ctx.input(|i| i.modifiers),
+                });
+            }
+        }
+        if !ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        for event in &mut raw.events {
+            if let egui::Event::Key { key, pressed: true, modifiers, .. } = event
+                && modifiers.command
+            {
+                match key {
+                    Key::C => *event = egui::Event::Copy,
+                    Key::X => *event = egui::Event::Cut,
+                    Key::V => {
+                        if let Some(text) = rx_win::clipboard::get_text() {
+                            *event = egui::Event::Paste(text.replace("\r\n", "\n"));
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }

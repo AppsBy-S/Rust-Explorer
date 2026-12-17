@@ -30,6 +30,14 @@ pub enum Icon {
     Chevron,
     Settings,
     Sort,
+    NewFolder,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Delete,
+    Undo,
+    Close,
 }
 
 impl Icon {
@@ -69,6 +77,14 @@ impl Icon {
             Icon::Chevron => icon!("ui-chevron"),
             Icon::Settings => icon!("ui-settings"),
             Icon::Sort => icon!("ui-sort"),
+            Icon::NewFolder => icon!("ui-new-folder"),
+            Icon::Cut => icon!("ui-cut"),
+            Icon::Copy => icon!("ui-copy"),
+            Icon::Paste => icon!("ui-paste"),
+            Icon::Rename => icon!("ui-rename"),
+            Icon::Delete => icon!("ui-delete"),
+            Icon::Undo => icon!("ui-undo"),
+            Icon::Close => icon!("ui-close"),
         }
     }
 }
@@ -133,6 +149,14 @@ mod tests {
             Icon::Chevron,
             Icon::Settings,
             Icon::Sort,
+            Icon::NewFolder,
+            Icon::Cut,
+            Icon::Copy,
+            Icon::Paste,
+            Icon::Rename,
+            Icon::Delete,
+            Icon::Undo,
+            Icon::Close,
         ]);
         for icon in all {
             let img = rasterize(icon.svg(), Color32::from_rgb(200, 100, 50), 24);

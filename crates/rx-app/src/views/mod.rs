@@ -8,7 +8,9 @@
 //! (`Action::Navigate(...)`) y `app.rs` lo aplica todo junto al final.
 //! Esto también nos dará gratis los atajos de teclado y, en la Fase 2, el deshacer.
 
+pub mod commands;
 pub mod details;
+pub mod dialogs;
 pub mod places;
 pub mod settings;
 pub mod sidebar;
@@ -17,6 +19,8 @@ pub mod toolbar;
 
 use egui::{Color32, FontId, Galley, Rect, Response, Sense, Ui, Vec2, text::LayoutJob};
 use rx_core::nav::Location;
+use rx_core::ops::TransferKind;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::icons::{Icon, IconCache};
@@ -31,6 +35,33 @@ pub enum Action {
     Refresh,
     /// Abrir la entrada con este índice: entrar si es carpeta, abrir si es archivo.
     Open(u32),
+
+    // --- Operaciones de archivos (Fase 2) ---
+    NewFolder,
+    /// Copiar (`cut = false`) o cortar la selección al portapapeles de Windows.
+    ToClipboard { cut: bool },
+    Paste,
+    /// Empezar a renombrar el elemento con el foco (F2).
+    StartRename,
+    /// Confirmar el nombre nuevo escrito en la fila.
+    CommitRename { path: PathBuf, new_name: String },
+    /// Supr (papelera) o Mayús+Supr (definitivo, pide confirmación).
+    Delete { permanent: bool },
+    Undo,
+    /// Soltar archivos (arrastrados dentro de la app o desde otra) en una carpeta.
+    Drop { sources: Vec<PathBuf>, dest: PathBuf, kind: TransferKind },
+    /// Los archivos arrastrados han salido de la ventana: pasar el arrastre a Windows.
+    DragOut(Vec<PathBuf>),
+}
+
+/// Lo que se arrastra dentro de la app (egui lo guarda mientras dura el arrastre).
+pub struct DragPayload(pub Vec<PathBuf>);
+
+/// Regla de Windows al soltar: en el mismo disco se mueve, en otro se copia.
+/// Ctrl fuerza copiar y Mayús fuerza mover.
+pub fn drop_kind(sources: &[PathBuf], dest: &std::path::Path, m: egui::Modifiers) -> TransferKind {
+    let same_volume = sources.first().is_some_and(|s| rx_core::ops::same_volume(s, dest));
+    if !m.ctrl && (m.shift || same_volume) { TransferKind::Move } else { TransferKind::Copy }
 }
 
 /// Lo que todas las vistas necesitan para dibujar.

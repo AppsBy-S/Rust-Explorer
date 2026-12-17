@@ -10,6 +10,7 @@
 mod app;
 mod bench;
 mod icons;
+mod jobs;
 mod state;
 mod theme;
 mod views;
@@ -38,6 +39,10 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         #[cfg(feature = "wgpu")]
         renderer: eframe::Renderer::Wgpu,
+        // Ctrl+C/X/V los gestionamos nosotros: en la lista copian ARCHIVOS, y egui
+        // por defecto los convierte en copiar/pegar texto (y Mayús+Supr en "cortar",
+        // que para nosotros es "eliminar definitivamente"). Ver `raw_input_hook`.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
 

@@ -22,3 +22,13 @@ Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 7.9 MB.
   primer fotograma entre 1.257 y 3.636 ms, y 129–139 MB de RAM privada. OpenGL es unas 12 veces más
   rápido al arrancar y usa unos 50 MB menos.
 - Equipo de medida: portátil con NVIDIA GeForce RTX 3070 Laptop + Intel UHD, Windows 11.
+
+## 2026-12-17 — Fase 2
+
+Ejecuciones: 5 por carpeta (más 1 de calentamiento). Ejecutable: 8.2 MB.
+
+| Archivos | 1.er fotograma ms (mediana / p95) | 1.er contenido ms | Listado completo ms | RAM privada MB | Conjunto de trabajo MB |
+|---|---|---|---|---|---|
+| 100 | 110 / 118 | 110 / 118 | 110 / 118 | 80.8 / 81.0 | 151.6 |
+| 5000 | 107 / 108 | 147 / 150 | 147 / 150 | 81.6 / 81.6 | 152.3 |
+| 50000 | 106 / 107 | 187 / 190 | 187 / 190 | 83.5 / 83.9 | 151.3 |

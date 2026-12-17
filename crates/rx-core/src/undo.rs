@@ -8,7 +8,7 @@
 //! usuario ya había metido algo dentro.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::ops::{self, OpHost, TransferKind};
 
@@ -107,7 +107,7 @@ pub fn undo(record: &UndoRecord, host: &mut dyn OpHost) -> io::Result<Vec<PathBu
 }
 
 /// Comprueba que `current` existe y que `original` está libre.
-fn check_state(current: &PathBuf, original: &PathBuf) -> io::Result<()> {
+fn check_state(current: &Path, original: &Path) -> io::Result<()> {
     if !current.exists() {
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("«{}» ya no existe.", current.display())));
     }

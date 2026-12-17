@@ -114,7 +114,7 @@ pub fn copy_file(from: &Path, to: &Path, on_bytes: &mut dyn FnMut(u64) -> bool) 
     match result {
         Ok(()) => Ok(()),
         Err(e) if e.code() == ERROR_REQUEST_ABORTED.to_hresult() => Err(io::ErrorKind::Interrupted.into()),
-        Err(e) => Err(io::Error::from_raw_os_error((e.code().0 & 0xFFFF) as i32)),
+        Err(e) => Err(io::Error::from_raw_os_error(e.code().0 & 0xFFFF)),
     }
 }
 

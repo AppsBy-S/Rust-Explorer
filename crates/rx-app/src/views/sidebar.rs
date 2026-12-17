@@ -7,7 +7,7 @@ use rx_core::FileKind;
 use rx_core::nav::Location;
 use rx_win::{DriveInfo, KnownFolder};
 
-use super::{Action, Ui2, paint_icon};
+use super::{Action, DragPayload, Ui2, drop_kind, paint_icon};
 use crate::icons::Icon;
 
 pub fn show(
@@ -30,9 +30,9 @@ pub fn show(
     section(ui, g, "Acceso rápido");
     for (kf, path) in quick {
         let selected = current.as_path() == Some(path.as_path());
-        if item(ui, g, Icon::Kind(FileKind::Folder), quick_color(*kf, folder), kf.label(), selected)
-            .clicked()
-        {
+        let resp = item(ui, g, Icon::Kind(FileKind::Folder), quick_color(*kf, folder), kf.label(), selected);
+        drop_target(ui, g, &resp, path, actions);
+        if resp.clicked() {
             actions.push(Action::Navigate(Location::Path(path.clone())));
         }
     }
@@ -42,7 +42,9 @@ pub fn show(
     }
     for d in drives {
         let selected = current.as_path() == Some(d.root.as_path());
-        if item(ui, g, Icon::Drive, g.palette.text_dim, &d.display_name(), selected).clicked() {
+        let resp = item(ui, g, Icon::Drive, g.palette.text_dim, &d.display_name(), selected);
+        drop_target(ui, g, &resp, &d.root, actions);
+        if resp.clicked() {
             actions.push(Action::Navigate(Location::Path(d.root.clone())));
         }
     }
@@ -92,4 +94,14 @@ fn item(ui: &mut Ui, g: &mut Ui2, icon: Icon, color: Color32, label: &str, selec
         ui.painter().galley(pos.min, galley, p.text);
     }
     response
+}
+
+/// Las carpetas y unidades del panel aceptan archivos arrastrados desde la lista.
+fn drop_target(ui: &Ui, g: &Ui2, resp: &egui::Response, dest: &std::path::Path, actions: &mut Vec<Action>) {
+    let Some(payload) = resp.dnd_hover_payload::<DragPayload>() else { return };
+    let kind = drop_kind(&payload.0, dest, ui.input(|i| i.modifiers));
+    ui.painter().rect_stroke(resp.rect, 6, egui::Stroke::new(1.5, g.palette.accent), egui::StrokeKind::Inside);
+    if let Some(payload) = resp.dnd_release_payload::<DragPayload>() {
+        actions.push(Action::Drop { sources: payload.0.clone(), dest: dest.to_path_buf(), kind });
+    }
 }

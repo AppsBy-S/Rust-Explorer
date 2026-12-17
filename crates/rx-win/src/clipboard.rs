@@ -155,3 +155,27 @@ pub fn clear(hwnd: isize) {
         let _ = unsafe { EmptyClipboard() };
     }
 }
+
+/// Texto del portapapeles (para pegar en la barra de direcciones o al renombrar).
+pub fn get_text() -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    // SAFETY: consulta sin efectos secundarios.
+    unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) }.ok()?;
+    let _guard = open(None).ok()?;
+    // SAFETY: con el portapapeles abierto, el bloque es texto UTF-16 terminado en 0;
+    // lo leemos hasta el 0 con el bloque bloqueado y lo desbloqueamos después.
+    unsafe {
+        let h = GetClipboardData(CF_UNICODETEXT).ok()?;
+        let ptr = GlobalLock(HGLOBAL(h.0)) as *const u16;
+        if ptr.is_null() {
+            return None;
+        }
+        let mut len = 0;
+        while *ptr.add(len) != 0 {
+            len += 1;
+        }
+        let text = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+        let _ = GlobalUnlock(HGLOBAL(h.0));
+        Some(text)
+    }
+}
