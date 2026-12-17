@@ -11,7 +11,9 @@ pub mod entry;
 pub mod format;
 pub mod listing;
 pub mod nav;
+pub mod ops;
 pub mod sort;
+pub mod undo;
 
 pub use entry::{Entry, FileKind};
 pub use listing::{ListOptions, ListSummary, list_dir, list_dir_all};
