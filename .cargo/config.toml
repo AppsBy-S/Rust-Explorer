@@ -1,0 +1,4 @@
+# Alias: `cargo xtask bench` ejecuta el crate de herramientas `xtask`.
+# Es el patrón "xtask": scripts de desarrollo escritos en Rust en vez de PowerShell.
+[alias]
+xtask = "run --quiet --package xtask --"

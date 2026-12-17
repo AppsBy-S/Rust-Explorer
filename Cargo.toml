@@ -1,0 +1,36 @@
+# Workspace de Cargo: varios crates que se compilan juntos y comparten `target/` y `Cargo.lock`.
+# Cada crate es una capa de la arquitectura descrita en PLAN.md.
+[workspace]
+resolver = "3"
+members = ["crates/rx-core", "crates/rx-win", "crates/rx-app", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Versiones compartidas: así todos los crates usan la misma y solo se cambian aquí.
+[workspace.dependencies]
+rx-core = { path = "crates/rx-core" }
+rx-win = { path = "crates/rx-win" }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.38"
+egui_extras = "0.38"
+window-vibrancy = "0.8"
+raw-window-handle = "0.6"
+crossbeam-channel = "0.5"
+resvg = { version = "0.51", default-features = false }
+tempfile = "3"
+
+# Perfil de producción: más tiempo de compilación a cambio de un binario más pequeño y rápido.
+[profile.release]
+opt-level = 3
+lto = "thin"          # optimiza entre crates (inlining entre egui y nuestro código)
+codegen-units = 1     # un solo bloque de generación de código: mejor optimización
+strip = true          # quita símbolos de depuración del .exe
+panic = "unwind"      # mantenemos unwind: un pánico en un hilo de fondo no debe tumbar la app
+
+# Las dependencias se optimizan incluso en debug: egui en debug sin optimizar va muy lento.
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,12 @@
+[package]
+name = "rx-core"
+description = "Núcleo del sistema de archivos de Rust Explorer: listado, entradas y ordenación. Sin UI y sin unsafe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+tempfile.workspace = true
