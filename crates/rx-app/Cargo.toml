@@ -23,6 +23,10 @@ rx-skin.workspace = true
 serde.workspace = true
 toml.workspace = true
 
+# Compila assets/app.rc (icono y datos del .exe) con el rc.exe del SDK de Windows.
+[build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 tempfile.workspace = true
 

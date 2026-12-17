@@ -44,6 +44,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Rust Explorer")
+            // Icono de la ventana (64×64 RGBA ya decodificado: generado con `cargo xtask icon`).
+            .with_icon(egui::IconData { rgba: include_bytes!("../../../assets/app-64.rgba").to_vec(), width: 64, height: 64 })
             .with_inner_size([1100.0, 700.0])
             .with_min_inner_size([520.0, 320.0])
             // Ventana transparente: sin esto, DWM no puede mostrar Mica/Acrylic detrás.

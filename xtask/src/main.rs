@@ -24,13 +24,14 @@ fn main() {
         Some("fixtures") => {
             fixtures();
         }
+        Some("icon") => icon(),
         Some("bench") => {
             let runs = flag(&args, "--runs").and_then(|v| v.parse().ok()).unwrap_or(10);
             let label = flag(&args, "--label").unwrap_or_else(|| "sin etiqueta".into());
             bench(runs, &label);
         }
         _ => {
-            eprintln!("Uso: cargo xtask fixtures | cargo xtask bench [--runs N] [--label texto]");
+            eprintln!("Uso: cargo xtask fixtures | cargo xtask bench [--runs N] [--label texto] | cargo xtask icon");
             std::process::exit(2);
         }
     }
@@ -198,4 +199,72 @@ fn today() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// `cargo xtask icon`: genera `assets/app.ico` (el icono del .exe) y
+/// `assets/app-64.rgba` (el de la ventana) a partir de `assets/app-icon.svg`.
+/// Se ejecuta a mano solo si cambia el SVG; los dos archivos van en el repositorio
+/// para que compilar no dependa de este paso.
+fn icon() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let svg = fs::read_to_string(root.join("assets/app-icon.svg")).expect("leer assets/app-icon.svg");
+    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
+        .expect("SVG válido");
+    let render = |px: u32| -> Vec<u8> {
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(px, px).unwrap();
+        let scale = px as f32 / tree.size().width();
+        resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+        // tiny-skia guarda los colores premultiplicados por la opacidad; ICO y la
+        // ventana los quieren sin premultiplicar.
+        pixmap.pixels().iter().flat_map(|p| {
+            let c = p.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        }).collect()
+    };
+
+    // ICO con imágenes BMP de 32 bits (sin PNG: así no hace falta un codificador).
+    let sizes = [16u32, 20, 24, 32, 40, 48, 64, 256];
+    let images: Vec<Vec<u8>> = sizes.iter().map(|&s| dib(&render(s), s)).collect();
+    let mut ico = Vec::new();
+    ico.extend([0u8, 0, 1, 0]);
+    ico.extend((sizes.len() as u16).to_le_bytes());
+    let mut offset = 6 + 16 * sizes.len() as u32;
+    for (s, img) in sizes.iter().zip(&images) {
+        let side = if *s >= 256 { 0 } else { *s as u8 }; // 0 significa 256
+        ico.extend([side, side, 0, 0]);
+        ico.extend(1u16.to_le_bytes()); // planos
+        ico.extend(32u16.to_le_bytes()); // bits por píxel
+        ico.extend((img.len() as u32).to_le_bytes());
+        ico.extend(offset.to_le_bytes());
+        offset += img.len() as u32;
+    }
+    for img in images {
+        ico.extend(img);
+    }
+    fs::write(root.join("assets/app.ico"), ico).unwrap();
+    fs::write(root.join("assets/app-64.rgba"), render(64)).unwrap();
+    println!("Generados assets/app.ico y assets/app-64.rgba");
+}
+
+/// Imagen BMP "de icono": cabecera, píxeles BGRA de abajo arriba y una máscara
+/// de 1 bit (toda a cero: la transparencia la da el canal alfa).
+fn dib(rgba: &[u8], s: u32) -> Vec<u8> {
+    let mask_row = s.div_ceil(32) * 4;
+    let mut v = Vec::new();
+    v.extend(40u32.to_le_bytes());
+    v.extend((s as i32).to_le_bytes());
+    v.extend((2 * s as i32).to_le_bytes()); // alto doble: imagen + máscara
+    v.extend(1u16.to_le_bytes());
+    v.extend(32u16.to_le_bytes());
+    v.extend(0u32.to_le_bytes()); // sin compresión
+    v.extend((s * s * 4 + mask_row * s).to_le_bytes());
+    v.extend([0u8; 16]);
+    for y in (0..s).rev() {
+        for x in 0..s {
+            let i = ((y * s + x) * 4) as usize;
+            v.extend([rgba[i + 2], rgba[i + 1], rgba[i], rgba[i + 3]]);
+        }
+    }
+    v.extend(std::iter::repeat_n(0u8, (mask_row * s) as usize));
+    v
 }

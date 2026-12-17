@@ -1,0 +1,106 @@
+# Compila, prueba y empaqueta Rust Explorer en Windows.
+#
+# - En cada push y pull request: tests y clippy.
+# - Al subir una etiqueta "v*" (por ejemplo v0.1.0): además genera el instalador
+#   (Inno Setup) y un .zip portable, prueba que el instalador se instala y se
+#   desinstala en silencio, y crea la "release" de GitHub con los dos archivos.
+name: Compilar y publicar
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust estable
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy
+
+      - name: Caché de cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Tests
+        run: cargo test --workspace
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Compilar en modo release
+        run: cargo build --release -p rx-app
+
+      - name: Versión
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
+          & $iscc.FullName "/DAppVersion=${{ steps.ver.outputs.version }}" installer\rust-explorer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Zip portable
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $dir = "dist\RustExplorer-$v-portable"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item target\release\rust-explorer.exe, README.md, SKINS.md, LICENSE-MIT, LICENSE-APACHE $dir
+          Copy-Item skins $dir -Recurse
+          Compress-Archive -Path "$dir\*" -DestinationPath "dist\RustExplorer-$v-portable.zip"
+
+      - name: Probar el instalador (instalar, arrancar, desinstalar)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\*-instalador.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Rust Explorer\rust-explorer.exe"
+          if (-not (Test-Path $exe)) { throw "No se instaló $exe" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Rust Explorer\skins\cristal\skin.toml")) { throw "Faltan las skins" }
+          # --unregister no abre ventana: comprueba que el ejecutable arranca.
+          $p = Start-Process $exe -ArgumentList "--unregister" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "rust-explorer.exe --unregister devolvió $($p.ExitCode)" }
+          $un = "$env:LOCALAPPDATA\Programs\Rust Explorer\unins000.exe"
+          Start-Process $un -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          Start-Sleep 3
+          if (Test-Path $exe) { throw "La desinstalación dejó el ejecutable" }
+          "Instalación y desinstalación correctas"
+
+      - name: Guardar los archivos
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-explorer-${{ steps.ver.outputs.version }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+
+      - name: Crear la release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.exe
+            dist/*.zip
+          body_path: installer/release-notes.md

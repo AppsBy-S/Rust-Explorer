@@ -1,0 +1,27 @@
+// Recursos del ejecutable: icono y versión. La versión se actualiza a mano al publicar.
+#pragma code_page(65001)
+1 ICON "../../assets/app.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "0C0A04B0"
+    BEGIN
+      VALUE "CompanyName", "AppsBy-S"
+      VALUE "FileDescription", "Rust Explorer"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "InternalName", "rust-explorer"
+      VALUE "LegalCopyright", "Licencia MIT o Apache-2.0"
+      VALUE "OriginalFilename", "rust-explorer.exe"
+      VALUE "ProductName", "Rust Explorer"
+      VALUE "ProductVersion", "0.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0C0A, 1200
+  END
+END

@@ -1,0 +1,27 @@
+<!-- Icono de Rust Explorer: carpeta ámbar con un panel de vidrio (diseño propio, misma licencia que el proyecto). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E0A21E"/>
+      <stop offset="1" stop-color="#B97A0C"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD15C"/>
+      <stop offset="1" stop-color="#F2A81D"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#BFF0FF" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#4CC2FF" stop-opacity="0.85"/>
+    </linearGradient>
+  </defs>
+  <!-- Parte trasera con la pestaña -->
+  <path d="M20 62 a16 16 0 0 1 16 -16 h56 a16 16 0 0 1 12 5 l14 15 h102 a16 16 0 0 1 16 16 v118 a16 16 0 0 1 -16 16 h-184 a16 16 0 0 1 -16 -16 z" fill="url(#back)"/>
+  <!-- Hoja de vidrio que asoma -->
+  <rect x="58" y="58" width="150" height="100" rx="10" fill="url(#glass)" transform="rotate(-6 133 108)"/>
+  <rect x="70" y="72" width="70" height="8" rx="4" fill="#FFFFFF" opacity="0.8" transform="rotate(-6 133 108)"/>
+  <rect x="70" y="90" width="110" height="8" rx="4" fill="#FFFFFF" opacity="0.6" transform="rotate(-6 133 108)"/>
+  <!-- Parte delantera -->
+  <path d="M20 104 a14 14 0 0 1 14 -14 h188 a14 14 0 0 1 14 14 v92 a16 16 0 0 1 -16 16 h-184 a16 16 0 0 1 -16 -16 z" fill="url(#front)"/>
+  <!-- Brillo del vidrio sobre la carpeta -->
+  <path d="M20 104 a14 14 0 0 1 14 -14 h188 a14 14 0 0 1 14 14 v10 h-216 z" fill="#FFFFFF" opacity="0.25"/>
+</svg>

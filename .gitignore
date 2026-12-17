@@ -2,3 +2,5 @@
 **/*.rs.bk
 *.pdb
 /bench/tmp/
+/dist/
+/target-wgpu/
