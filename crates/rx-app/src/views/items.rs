@@ -71,15 +71,15 @@ pub fn interact(ui: &Ui, tab: &mut Tab, idx: u32, resp: &Response, dir: Option<&
 /// Fondo de un elemento: seleccionado, bajo el ratón, destino de arrastre y foco.
 pub fn paint_background(ui: &Ui, p: &Palette, rect: Rect, resp: &Response, selected: bool, focused: bool, drop_target: bool) {
     if drop_target {
-        ui.painter().rect_filled(rect, 4, p.selection);
-        ui.painter().rect_stroke(rect, 4, Stroke::new(1.5, p.accent), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(rect, p.radius.min(4), p.selection);
+        ui.painter().rect_stroke(rect, p.radius.min(4), Stroke::new(1.5, p.accent), egui::StrokeKind::Inside);
     } else if selected {
-        ui.painter().rect_filled(rect, 4, p.selection);
+        ui.painter().rect_filled(rect, p.radius.min(4), p.selection);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 4, p.hover);
+        ui.painter().rect_filled(rect, p.radius.min(4), p.hover);
     }
     if focused && ui.memory(|m| m.focused().is_none()) {
-        ui.painter().rect_stroke(rect, 4, Stroke::new(1.0, p.accent.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, p.radius.min(4), Stroke::new(1.0, p.accent.gamma_multiply(0.6)), egui::StrokeKind::Inside);
     }
 }
 

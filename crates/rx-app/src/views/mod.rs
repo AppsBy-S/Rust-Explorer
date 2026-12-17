@@ -13,11 +13,13 @@ pub mod details;
 pub mod dialogs;
 pub mod grid;
 pub mod items;
+pub mod miller;
 pub mod preview;
 pub mod tabs;
 pub mod places;
 pub mod settings;
 pub mod sidebar;
+pub mod skins;
 pub mod status;
 pub mod toolbar;
 
@@ -73,6 +75,14 @@ pub enum Action {
     SearchRecursive(String),
     /// El texto de la caja de búsqueda cambió: filtrar la carpeta actual.
     FilterChanged,
+    /// Ir a la carpeta de un archivo y seleccionarlo.
+    Reveal(PathBuf),
+    SetSkin(String),
+    ToggleSkins,
+    RefreshSkins,
+    OpenSkinsFolder,
+    /// Volver al material, tema y efectos que trae la skin.
+    ResetAppearance,
 }
 
 /// Lo que se arrastra dentro de la app (egui lo guarda mientras dura el arrastre).
@@ -98,7 +108,7 @@ pub fn icon_button(ui: &mut Ui, g: &mut Ui2, icon: Icon, enabled: bool, tooltip:
     let (rect, response) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
         if enabled && response.hovered() {
-            ui.painter().rect_filled(rect, 6, g.palette.hover);
+            ui.painter().rect_filled(rect, g.palette.radius, g.palette.hover);
         }
         let color = if enabled { g.palette.text } else { g.palette.text_dim.gamma_multiply(0.5) };
         paint_icon(ui, g, icon, color, Rect::from_center_size(rect.center(), Vec2::splat(16.0)));
@@ -107,6 +117,15 @@ pub fn icon_button(ui: &mut Ui, g: &mut Ui2, icon: Icon, enabled: bool, tooltip:
 }
 
 pub fn paint_icon(ui: &Ui, g: &mut Ui2, icon: Icon, color: Color32, rect: Rect) {
+    // Juego de iconos "ascii" (skin Terminal): una etiqueta de texto en vez del SVG.
+    if g.palette.ascii_icons
+        && let Icon::Kind(kind) = icon
+    {
+        let label = crate::theme::ascii_label(kind);
+        let size = (rect.width() * 0.62).clamp(9.0, 40.0);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, FontId::monospace(size), color);
+        return;
+    }
     let tex = g.icons.get(ui.ctx(), icon, color, rect.width());
     let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     ui.painter().image(tex.id(), rect, uv, Color32::WHITE);

@@ -25,11 +25,13 @@ pub struct FolderWatch {
     current: Option<PathBuf>,
     tx: Sender<Event>,
     ctx: Context,
+    /// Qué evento mandar (la misma vigilancia sirve para la carpeta y para la skin).
+    make: fn(PathBuf) -> Event,
 }
 
 impl FolderWatch {
-    pub fn new(tx: Sender<Event>, ctx: Context) -> Self {
-        Self { watcher: None, current: None, tx, ctx }
+    pub fn new(tx: Sender<Event>, ctx: Context, make: fn(PathBuf) -> Event) -> Self {
+        Self { watcher: None, current: None, tx, ctx, make }
     }
 
     /// Vigila `path` (o nada, con `None`). No hace nada si ya era esa carpeta.
@@ -42,7 +44,7 @@ impl FolderWatch {
         self.current = path.map(Path::to_path_buf);
         let Some(path) = path else { return };
 
-        let (tx, ctx, watched) = (self.tx.clone(), self.ctx.clone(), path.to_path_buf());
+        let (tx, ctx, watched, make) = (self.tx.clone(), self.ctx.clone(), path.to_path_buf(), self.make);
         let handler = move |res: notify::Result<notify::Event>| {
             // Errores (p. ej. la carpeta se borró): recargar mostrará qué pasa.
             let relevant = match &res {
@@ -50,7 +52,7 @@ impl FolderWatch {
                 Err(_) => true,
             };
             if relevant {
-                let _ = tx.send(Event::FolderChanged(watched.clone()));
+                let _ = tx.send(make(watched.clone()));
                 ctx.request_repaint();
             }
         };

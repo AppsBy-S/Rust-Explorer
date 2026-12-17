@@ -80,12 +80,12 @@ fn item(ui: &mut Ui, g: &mut Ui2, icon: Icon, color: Color32, label: &str, selec
     if ui.is_rect_visible(rect) {
         let p = g.palette;
         if selected {
-            ui.painter().rect_filled(rect, 6, p.selection);
+            ui.painter().rect_filled(rect, p.radius, p.selection);
             // Indicador vertical a la izquierda, como en Windows 11.
             let bar = Rect::from_min_size(rect.left_center() - Vec2::new(0.0, 8.0), Vec2::new(3.0, 16.0));
             ui.painter().rect_filled(bar, 2, p.accent);
         } else if response.hovered() {
-            ui.painter().rect_filled(rect, 6, p.hover);
+            ui.painter().rect_filled(rect, p.radius, p.hover);
         }
         let icon_rect = Rect::from_center_size(rect.left_center() + Vec2::new(20.0, 0.0), Vec2::splat(18.0));
         paint_icon(ui, g, icon, color, icon_rect);
@@ -100,7 +100,7 @@ fn item(ui: &mut Ui, g: &mut Ui2, icon: Icon, color: Color32, label: &str, selec
 fn drop_target(ui: &Ui, g: &Ui2, resp: &egui::Response, dest: &std::path::Path, actions: &mut Vec<Action>) {
     let Some(payload) = resp.dnd_hover_payload::<DragPayload>() else { return };
     let kind = drop_kind(&payload.0, dest, ui.input(|i| i.modifiers));
-    ui.painter().rect_stroke(resp.rect, 6, egui::Stroke::new(1.5, g.palette.accent), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(resp.rect, g.palette.radius, egui::Stroke::new(1.5, g.palette.accent), egui::StrokeKind::Inside);
     if let Some(payload) = resp.dnd_release_payload::<DragPayload>() {
         actions.push(Action::Drop { sources: payload.0.clone(), dest: dest.to_path_buf(), kind });
     }

@@ -73,9 +73,9 @@ pub fn show(ui: &mut Ui, g: &mut Ui2, e: &Enabled, actions: &mut Vec<Action>) {
 fn toggle(ui: &mut Ui, g: &mut Ui2, icon: Icon, on: bool, tip: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(32.0), egui::Sense::click());
     if on {
-        ui.painter().rect_filled(rect, 6, g.palette.selection);
+        ui.painter().rect_filled(rect, g.palette.radius, g.palette.selection);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 6, g.palette.hover);
+        ui.painter().rect_filled(rect, g.palette.radius, g.palette.hover);
     }
     super::paint_icon(ui, g, icon, g.palette.text, egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(16.0)));
     resp.on_hover_text(tip).clicked()

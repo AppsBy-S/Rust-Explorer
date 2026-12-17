@@ -21,10 +21,18 @@ use crate::thumbs::Thumbs;
 /// Tamaño de las miniaturas en la vista de iconos (píxeles lógicos).
 pub const THUMB: f32 = 96.0;
 
-pub fn show(ui: &mut Ui, g: &mut Ui2, tab: &mut Tab, thumbs: &mut Thumbs, actions: &mut Vec<Action>) -> usize {
-    let icons = tab.view == ViewMode::Icons;
-    let cell = if icons { Vec2::new(124.0, 142.0) } else { Vec2::new(260.0, 28.0) };
+/// `one_column`: lista de una sola columna a todo lo ancho (columna central de la
+/// distribución "columnas").
+pub fn show(ui: &mut Ui, g: &mut Ui2, tab: &mut Tab, thumbs: &mut Thumbs, one_column: bool, actions: &mut Vec<Action>) -> usize {
+    let icons = !one_column && tab.view == ViewMode::Icons;
     let width = ui.available_width();
+    let cell = if icons {
+        Vec2::new(124.0, 142.0)
+    } else if one_column {
+        Vec2::new(width, g.palette.row_height)
+    } else {
+        Vec2::new(260.0, g.palette.row_height)
+    };
     let cols = ((width / cell.x).floor() as usize).max(1);
     tab.grid_cols = cols;
     let n = tab.listing.order.len();

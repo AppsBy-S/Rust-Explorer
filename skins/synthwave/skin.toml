@@ -1,0 +1,53 @@
+# Synthwave: neón rosa y cian sobre violeta, con acrílico.
+format = 1
+
+[meta]
+name = "Synthwave"
+author = "AppsBy-S"
+description = "Neón ochentero sobre acrílico violeta"
+
+[window]
+material = "acrylic"
+theme = "oscuro"
+tint_opacity = 0.6
+
+[colors.oscuro]
+tint = "#1A0B2E"
+text = "#F8E9FF"
+text_dim = "#B39BC8"
+accent = "#FF2E97"
+selection = "#FF2E9740"
+hover = "#FFFFFF14"
+panel = "#2DE2E60C"
+border = "#FF2E9738"
+popup = "#241138"
+
+[colors.claro]
+tint = "#1A0B2E"
+text = "#F8E9FF"
+text_dim = "#B39BC8"
+accent = "#FF2E97"
+selection = "#FF2E9740"
+hover = "#FFFFFF14"
+panel = "#2DE2E60C"
+border = "#FF2E9738"
+popup = "#241138"
+
+[shape]
+radius = 10
+
+[icons.colors]
+folder = "#FFD319"
+image = "#2DE2E6"
+video = "#FF2E97"
+audio = "#F706CF"
+code = "#2DE2E6"
+document = "#9D7BFF"
+spreadsheet = "#2DE2A0"
+presentation = "#FF901F"
+pdf = "#FF3864"
+text = "#B39BC8"
+archive = "#FF901F"
+executable = "#FF6C11"
+shortcut = "#2DE2E6"
+generic = "#B39BC8"

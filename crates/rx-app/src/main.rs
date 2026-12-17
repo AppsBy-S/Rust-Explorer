@@ -12,6 +12,7 @@ mod bench;
 mod icons;
 mod jobs;
 mod preview;
+mod settings;
 mod state;
 mod theme;
 mod thumbs;
@@ -64,6 +65,9 @@ pub struct Args {
     pub start: Option<PathBuf>,
     /// Modo benchmark: abre la carpeta, mide y se cierra (ver `bench.rs`).
     pub bench_out: Option<PathBuf>,
+    /// `--skin <nombre>`: abrir con esa skin solo esta vez, sin tocar los ajustes
+    /// guardados (útil para probar skins).
+    pub skin: Option<String>,
 }
 
 impl Args {
@@ -73,6 +77,7 @@ impl Args {
         while let Some(arg) = it.next() {
             match arg.to_str() {
                 Some("--bench-out") => args.bench_out = it.next().map(PathBuf::from),
+                Some("--skin") => args.skin = it.next().map(|s| s.to_string_lossy().into_owned()),
                 _ => args.start = Some(PathBuf::from(arg)),
             }
         }

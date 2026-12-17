@@ -1,0 +1,24 @@
+# Columnas: como Cristal, pero con columnas de Miller y teclas de Vim.
+# Ejemplo de herencia: solo cambia lo que difiere de "cristal".
+format = 1
+
+[meta]
+name = "Columnas"
+author = "AppsBy-S"
+description = "Columnas de Miller, h/j/k/l para moverse, / para buscar y : para ir a una ruta"
+extends = "cristal"
+
+[layout]
+kind = "columnas"
+command_bar = false
+
+[colors.oscuro]
+accent = "#5EE6B0"
+selection = "#5EE6B033"
+
+[colors.claro]
+accent = "#0F8A62"
+selection = "#0F8A6226"
+
+[keys]
+preset = "vim"

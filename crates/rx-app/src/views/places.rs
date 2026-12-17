@@ -67,8 +67,8 @@ fn card(ui: &mut Ui, g: &mut Ui2, icon: Icon, color: egui::Color32, title: &str,
     let p = *g.palette;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(260.0, 64.0), Sense::click());
     let fill = if resp.hovered() { p.hover } else { p.panel };
-    ui.painter().rect_filled(rect, 8, fill);
-    ui.painter().rect_stroke(rect, 8, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    ui.painter().rect_filled(rect, p.radius.saturating_add(2), fill);
+    ui.painter().rect_stroke(rect, p.radius.saturating_add(2), Stroke::new(1.0, p.border), StrokeKind::Inside);
     paint_icon(ui, g, icon, color, Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), Vec2::splat(32.0)));
 
     let x = rect.left() + 56.0;

@@ -42,3 +42,13 @@ Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 8.6 MB.
 | 100 | 109 / 112 | 109 / 112 | 109 / 112 | 81.0 / 81.7 | 152.0 |
 | 5000 | 108 / 115 | 109 / 146 | 152 / 158 | 81.8 / 82.4 | 152.8 |
 | 50000 | 114 / 120 | 114 / 199 | 198 / 199 | 84.3 / 84.8 | 154.8 |
+
+## 2026-12-17 — Fase 4 (skins y distribuciones)
+
+Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 9.4 MB.
+
+| Archivos | 1.er fotograma ms (mediana / p95) | 1.er contenido ms | Listado completo ms | RAM privada MB | Conjunto de trabajo MB |
+|---|---|---|---|---|---|
+| 100 | 111 / 118 | 111 / 118 | 111 / 118 | 81.5 / 81.7 | 153.0 |
+| 5000 | 113 / 119 | 113 / 119 | 158 / 162 | 82.1 / 83.0 | 153.6 |
+| 50000 | 114 / 120 | 120 / 190 | 200 / 204 | 84.5 / 85.3 | 155.4 |

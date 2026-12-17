@@ -19,6 +19,9 @@ egui.workspace = true
 crossbeam-channel.workspace = true
 resvg.workspace = true
 notify.workspace = true
+rx-skin.workspace = true
+serde.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

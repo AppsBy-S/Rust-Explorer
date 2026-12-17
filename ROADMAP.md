@@ -6,7 +6,7 @@
 | 1 | Esqueleto rápido: ventana con vidrio, panel lateral, migas de pan, vista de detalles virtualizada, navegación, barra de estado | ✅ Terminada (ver abajo) |
 | 2 | Operaciones de archivos: copiar/cortar/pegar, renombrar, papelera, cola en segundo plano, arrastrar y soltar, deshacer | ✅ Terminada (ver abajo) |
 | 3 | Comodidad: pestañas, vistas, miniaturas, vista previa, búsqueda, ocultos, atajos, vigilancia en vivo | ✅ Terminada (ver abajo) |
-| 4 | Skins: formato, recarga en caliente, distribuciones clasica/columnas/minimal, 6 skins incluidas, `SKINS.md` | ⚪ Pendiente |
+| 4 | Skins: formato, recarga en caliente, distribuciones clasica/columnas/minimal, 6 skins incluidas, `SKINS.md` | ✅ Terminada (ver abajo) |
 | 5 | Integración con Windows (opcional y reversible): menú nativo, abrir con, propiedades, Win+E | ⚪ Pendiente |
 
 ## Fase 1 — resultado
@@ -94,3 +94,27 @@ Probado a mano en una carpeta temporal: un archivo creado desde fuera aparece so
 recursiva (encuentra `Proyecto\src\main.rs`), la vista de iconos con miniaturas y el panel de vista previa.
 
 Medidas (mediana): primer fotograma 109–114 ms, 50.000 archivos completos en 198 ms, RAM 81–84 MB.
+
+## Fase 4 — resultado
+
+- **Nuevo crate `rx-skin`** (sin `unsafe` ni interfaz): lee `skin.toml` con `serde` + `toml`, aplica la herencia
+  (`extends`, hasta 8 niveles, con detección de bucles) y rellena lo que falte con los valores de Cristal. Una
+  clave mal escrita es un error con línea y columna, no se ignora en silencio. 5 tests.
+- **Seis skins** en `skins/`, también metidas en el ejecutable (unos KB) para que nunca falten: Cristal, Terminal,
+  Columnas, Synthwave, Nórdica y Papel. Las del usuario van en `%APPDATA%\Rust Explorer\skins`.
+- **Recarga en caliente** con `notify` sobre la carpeta de la skin activa, 150 ms después del último cambio. Si
+  el TOML está mal, se queda la skin anterior y se avisa.
+- **Distribuciones**: clásica, columnas (Miller: superior | actual | contenido o vista previa) y minimal.
+- **Fuentes** de la skin leídas de `C:\Windows\Fonts` (no se redistribuyen) o de la carpeta de la skin.
+- **Iconos ASCII** (Terminal), **efecto CRT** ligero pintado con egui (líneas de barrido y viñeta, sin shader) y
+  **teclas de Vim** (h/j/k/l, g/G, `/`, `:`).
+- **Selector de skins** con miniaturas dibujadas a partir de los colores y la distribución de cada skin (no
+  hacen falta imágenes; si editas la skin, su miniatura cambia).
+- **Ajustes guardados** en `%APPDATA%\Rust Explorer\settings.toml` (skin, Aspecto, ocultos), 1 s después del
+  último cambio y con escritura atómica. `--skin <nombre>` prueba una skin sin tocarlos.
+- Formato documentado en [SKINS.md](SKINS.md).
+
+Probado: las seis skins en una carpeta temporal (capturas) y el selector.
+
+Medidas (mediana): primer fotograma 111–114 ms, 50.000 archivos completos en 200 ms, RAM 81–85 MB. Cargar la
+skin al arrancar cuesta menos de 1 ms.

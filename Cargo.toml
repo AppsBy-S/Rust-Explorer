@@ -2,7 +2,7 @@
 # Cada crate es una capa de la arquitectura descrita en PLAN.md.
 [workspace]
 resolver = "3"
-members = ["crates/rx-core", "crates/rx-win", "crates/rx-app", "xtask"]
+members = ["crates/rx-core", "crates/rx-win", "crates/rx-skin", "crates/rx-app", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 rx-core = { path = "crates/rx-core" }
 rx-win = { path = "crates/rx-win" }
+rx-skin = { path = "crates/rx-skin" }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.38"
 window-vibrancy = "0.8"
@@ -22,6 +23,8 @@ crossbeam-channel = "0.5"
 resvg = { version = "0.51", default-features = false }
 tempfile = "3"
 notify = "9"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
 
 # Perfil de producción: más tiempo de compilación a cambio de un binario más pequeño y rápido.
 [profile.release]

@@ -1,0 +1,80 @@
+# Cristal: la skin por defecto. Vidrio translúcido al estilo de Windows 11.
+# Sirve también de ejemplo completo del formato (ver SKINS.md): todas las claves
+# están escritas, aunque estos son justo los valores por defecto.
+format = 1
+
+[meta]
+name = "Cristal"
+author = "AppsBy-S"
+description = "Vidrio translúcido al estilo Windows 11"
+
+[layout]
+kind = "clasica"          # clasica | columnas | minimal
+command_bar = true
+sidebar = true
+sidebar_width = 230
+preview_pane = false
+status_bar = true
+row_height = 28
+default_view = "detalles" # detalles | lista | iconos
+
+[window]
+material = "mica"         # mica | mica_alt | acrylic | solido
+theme = "sistema"         # sistema | claro | oscuro
+tint_opacity = 0.35
+
+[fonts]
+ui = ["SegUIVar.ttf", "segoeui.ttf"]
+mono = ["CascadiaMono.ttf", "consola.ttf"]
+
+[colors.oscuro]
+tint = "#1C1F26"
+text = "#ECECEF"
+text_dim = "#9A9CA5"
+accent = "#4CC2FF"
+selection = "#4CC2FF38"
+hover = "#FFFFFF12"
+panel = "#FFFFFF09"
+border = "#FFFFFF16"
+popup = "#2A2D35"
+
+[colors.claro]
+tint = "#F3F4F8"
+text = "#1B1B1F"
+text_dim = "#5F626B"
+accent = "#0067C0"
+selection = "#0067C02A"
+hover = "#0000000D"
+panel = "#FFFFFF55"
+border = "#00000014"
+popup = "#FBFBFD"
+
+[shape]
+radius = 6
+
+[icons]
+set = "rx"                # rx | ascii
+
+[icons.colors]
+folder = "#F5C04A"
+image = "#3DDC97"
+video = "#B48CFF"
+audio = "#FF7AB6"
+code = "#4CC2FF"
+document = "#6FA8FF"
+spreadsheet = "#34C77B"
+presentation = "#FF8A5B"
+pdf = "#FF5A5A"
+text = "#A0A4AE"
+archive = "#FFA94D"
+executable = "#8E9BFF"
+shortcut = "#4CC2FF"
+generic = "#A0A4AE"
+
+[effects]
+animations = true
+animation_ms = 120
+crt = { enabled = false, scanlines = 0.18, vignette = 0.35 }
+
+[keys]
+preset = "estandar"       # estandar | vim

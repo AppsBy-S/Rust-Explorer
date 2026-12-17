@@ -84,9 +84,11 @@ Para comparar con el backend wgpu: `cargo build --release -p rx-app --features w
 |---|---|
 | `crates/rx-core` | Núcleo sin interfaz ni `unsafe`: listado, ordenación, navegación |
 | `crates/rx-win` | Única capa FFI con Win32/Shell/DWM (todo el `unsafe`, documentado) |
+| `crates/rx-skin` | Formato de skins: lectura, herencia y catálogo (sin `unsafe`) |
 | `crates/rx-app` | La aplicación egui: estado, hilos de fondo y vistas |
 | `xtask` | Benchmark y carpetas de prueba |
 | `assets/icons` | Iconos SVG propios |
+| `skins` | Las seis skins incluidas (formato en [SKINS.md](SKINS.md)) |
 
 ## Privacidad
 

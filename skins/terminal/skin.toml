@@ -1,0 +1,68 @@
+# Terminal: fósforo verde sobre negro, letra monoespaciada e iconos de texto.
+# El efecto CRT (líneas de barrido) viene apagado; se enciende en Aspecto.
+format = 1
+
+[meta]
+name = "Terminal"
+author = "AppsBy-S"
+description = "Fósforo verde, iconos de texto y efecto CRT opcional"
+
+[layout]
+row_height = 24
+
+[window]
+material = "solido"
+theme = "oscuro"
+tint_opacity = 1.0
+
+[fonts]
+ui = ["CascadiaMono.ttf", "consola.ttf", "cour.ttf"]
+
+[colors.oscuro]
+tint = "#060A06"
+text = "#33FF66"
+text_dim = "#1E9E45"
+accent = "#33FF66"
+selection = "#33FF6633"
+hover = "#33FF6614"
+panel = "#33FF6608"
+border = "#33FF6640"
+popup = "#0B140B"
+
+# Con el tema forzado a oscuro no se usa, pero así la skin está completa.
+[colors.claro]
+tint = "#060A06"
+text = "#33FF66"
+text_dim = "#1E9E45"
+accent = "#33FF66"
+selection = "#33FF6633"
+hover = "#33FF6614"
+panel = "#33FF6608"
+border = "#33FF6640"
+popup = "#0B140B"
+
+[shape]
+radius = 0
+
+[icons]
+set = "ascii"
+
+[icons.colors]
+folder = "#B6FF6E"
+image = "#33FF66"
+video = "#33FF66"
+audio = "#33FF66"
+code = "#7DFFB0"
+document = "#33FF66"
+spreadsheet = "#33FF66"
+presentation = "#33FF66"
+pdf = "#33FF66"
+text = "#1E9E45"
+archive = "#B6FF6E"
+executable = "#E6FF6E"
+shortcut = "#7DFFB0"
+generic = "#1E9E45"
+
+[effects]
+animation_ms = 60
+crt = { enabled = false, scanlines = 0.22, vignette = 0.45 }

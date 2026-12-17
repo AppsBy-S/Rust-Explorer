@@ -24,9 +24,9 @@ pub fn show(ui: &mut Ui, g: &mut Ui2, titles: &[String], active: usize) -> Optio
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
             let is_active = i == active;
             if is_active {
-                ui.painter().rect_filled(rect, 6, p.selection);
+                ui.painter().rect_filled(rect, p.radius, p.selection);
             } else if resp.hovered() {
-                ui.painter().rect_filled(rect, 6, p.hover);
+                ui.painter().rect_filled(rect, p.radius, p.hover);
             }
             let icon = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(15.0));
             paint_icon(ui, g, Icon::Kind(rx_core::FileKind::Folder), p.kind_color(rx_core::FileKind::Folder), icon);

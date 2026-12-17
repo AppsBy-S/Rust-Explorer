@@ -28,7 +28,10 @@ use crate::preview::PreviewData;
 use crate::state::{Listing, Staging, Tab, ViewMode};
 use crate::thumbs::Thumbs;
 use crate::watch::FolderWatch;
+use crate::settings::{self, Settings};
 use crate::theme::{self, Appearance, Palette, ThemeChoice};
+use crate::views::miller::{Column, Miller};
+use rx_skin::{Catalog, DefaultView, KeyPreset, LayoutKind, Loaded, SkinInfo};
 use crate::views::{self, Action, DragPayload, Ui2};
 use crate::workers::{Event, Workers};
 
@@ -60,7 +63,7 @@ pub struct ExplorerApp {
     /// Último material/tema enviado a DWM, para no repetir la llamada cada fotograma.
     applied_backdrop: Option<(Material, bool)>,
     /// Último tema aplicado a egui (oscuro, animaciones).
-    applied_style: Option<(bool, bool)>,
+    applied_style: Option<(bool, bool, u64)>,
     palette: Palette,
     type_names: HashMap<Option<String>, String>,
     drives: Vec<DriveInfo>,
@@ -87,12 +90,31 @@ pub struct ExplorerApp {
     show_settings: bool,
     last_ppp: f32,
     bench: Option<Bench>,
+
+    // --- Skins (Fase 4) ---
+    settings: Settings,
+    /// Lo último que se escribió en disco, y desde cuándo hay cambios sin guardar.
+    saved_settings: Settings,
+    settings_dirty: Option<Instant>,
+    /// Guardar ajustes en disco (no en el benchmark ni con `--skin`).
+    persist: bool,
+    catalog: Catalog,
+    skin: Loaded,
+    /// Sube con cada skin aplicada: así `sync_appearance` sabe que hay que rehacer estilos.
+    skin_rev: u64,
+    skin_watch: FolderWatch,
+    skin_dirty: Option<Instant>,
+    show_skins: bool,
+    /// Lista del selector (se lee al abrirlo, no en cada fotograma).
+    skin_list: Option<Vec<SkinInfo>>,
+    /// Fuentes instaladas en egui (para no recargarlas si la skin nueva usa las mismas).
+    applied_fonts: Option<(Vec<String>, Vec<String>, Option<PathBuf>)>,
+    /// Columnas laterales de la distribución "columnas".
+    miller: Miller,
 }
 
 impl ExplorerApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Args, startup_ms: f64) -> Self {
-        install_fonts(&cc.egui_ctx);
-
         // Carpetas conocidas: solo leen el registro, son rápidas (< 1 ms).
         let quick = KnownFolder::QUICK_ACCESS
             .iter()
@@ -105,15 +127,32 @@ impl ExplorerApp {
         };
         let workers = Workers::new(cc.egui_ctx.clone());
         let jobs = Jobs::new(cc.egui_ctx.clone(), workers.sender());
-        let watch = FolderWatch::new(workers.sender(), cc.egui_ctx.clone());
+        let watch = FolderWatch::new(workers.sender(), cc.egui_ctx.clone(), Event::FolderChanged);
+        let skin_watch = FolderWatch::new(workers.sender(), cc.egui_ctx.clone(), Event::SkinChanged);
+
+        // En el benchmark no se leen ajustes: así las medidas no dependen de ellos.
+        // Con `--skin` tampoco: es una prueba de una sola vez.
+        let persist = args.bench_out.is_none() && args.skin.is_none();
+        let mut settings = if persist { settings::load() } else { Settings::default() };
+        if let Some(id) = &args.skin {
+            settings.skin = id.clone();
+        }
+        let catalog = Catalog::new(settings::skin_dirs());
+        let mut notice = None;
+        let skin = catalog.load(&settings.skin).unwrap_or_else(|e| {
+            notice = Some((format!("No se pudo cargar la skin: {e}"), Instant::now()));
+            // Cristal está dentro del ejecutable: si incluso esa fallase, valores por defecto.
+            catalog.load("cristal").unwrap_or(Loaded { id: "cristal".into(), skin: rx_skin::Skin::default(), dir: None })
+        });
+        let appearance = settings.appearance.map(Appearance::from).unwrap_or_else(|| Appearance::from_skin(&skin.skin));
         let thumbs = Thumbs::new(workers.sender(), cc.egui_ctx.clone());
         let mut app = Self {
             tabs: vec![Tab::new(Location::Home)],
             active: 0,
             watch,
             thumbs,
-            show_hidden: false,
-            show_preview: false,
+            show_hidden: settings.show_hidden,
+            show_preview: skin.skin.layout.preview_pane,
             preview: None,
             dirty_since: None,
             focus_search: false,
@@ -130,19 +169,35 @@ impl ExplorerApp {
             pending_rename: None,
             tab: Tab::new(start),
             icons: IconCache::default(),
-            appearance: Appearance::default(),
+            appearance,
             applied_backdrop: None,
             applied_style: None,
-            palette: Palette::cristal(true),
+            palette: Palette::from_skin(&skin.skin, true),
             type_names: HashMap::new(),
             drives: Vec::new(),
             quick,
-            notice: None,
+            notice,
             pending_select: Vec::new(),
             show_settings: false,
             last_ppp: 0.0,
             bench: args.bench_out.map(|out| Bench::new(out, startup_ms)),
+            saved_settings: settings.clone(),
+            settings,
+            settings_dirty: None,
+            persist,
+            catalog,
+            skin,
+            skin_rev: 0,
+            skin_watch,
+            skin_dirty: None,
+            show_skins: false,
+            skin_list: None,
+            applied_fonts: None,
+            miller: Miller::default(),
         };
+        app.install_fonts(&cc.egui_ctx);
+        app.tab.view = view_of(app.skin.skin.layout.default_view);
+        app.skin_watch.set(app.skin.dir.as_deref());
         app.workers.refresh_drives();
         app.load_current(&cc.egui_ctx);
         app
@@ -228,6 +283,10 @@ impl ExplorerApp {
         while let Ok(event) = self.workers.rx.try_recv() {
             match event {
                 Event::Batch { generation, entries } => {
+                    if let Some(l) = self.miller.listing_mut(generation) {
+                        l.push_batch(entries, rx_core::SortSpec::default());
+                        continue;
+                    }
                     let is_active = self.tab.listing.generation == generation;
                     let Some((tab, staging)) = self.tab_for(generation) else { continue }; // ya nadie lo mira
                     let sort = tab.sort;
@@ -244,6 +303,10 @@ impl ExplorerApp {
                     }
                 }
                 Event::Done { generation, elapsed, summary } => {
+                    if let Some(l) = self.miller.listing_mut(generation) {
+                        l.loading = false;
+                        continue;
+                    }
                     let Some((tab, staging)) = self.tab_for(generation) else { continue };
                     if staging {
                         if let Some(st) = &mut tab.staging {
@@ -262,6 +325,11 @@ impl ExplorerApp {
                     }
                 }
                 Event::Failed { generation, error } => {
+                    if let Some(l) = self.miller.listing_mut(generation) {
+                        l.loading = false;
+                        l.error = Some(error);
+                        continue;
+                    }
                     let Some((tab, staging)) = self.tab_for(generation) else { continue };
                     if staging {
                         // La carpeta desapareció o ya no se puede leer: lo mostramos.
@@ -270,6 +338,12 @@ impl ExplorerApp {
                     }
                     tab.listing.loading = false;
                     tab.listing.error = Some(error);
+                }
+                Event::SkinChanged(dir) => {
+                    // Avisos atrasados de la skin anterior se ignoran.
+                    if self.skin.dir.as_ref() == Some(&dir) {
+                        self.skin_dirty.get_or_insert_with(Instant::now);
+                    }
                 }
                 Event::FolderChanged(path) => {
                     if self.tab.location().as_path() == Some(path.as_path()) {
@@ -453,6 +527,34 @@ impl ExplorerApp {
                     self.apply(Action::Navigate(Location::Search { root, query }), ctx);
                 }
             }
+            Action::Reveal(path) => {
+                if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+                    let name = name.to_string_lossy().into_owned();
+                    self.apply(Action::Navigate(Location::Path(dir.to_path_buf())), ctx);
+                    self.pending_select = vec![name];
+                }
+            }
+            Action::SetSkin(id) => match self.catalog.load(&id) {
+                Ok(loaded) => {
+                    self.apply_skin(loaded, true, ctx);
+                    self.notify(format!("Skin: {}", self.skin.skin.meta.name));
+                }
+                Err(e) => self.notify(format!("No se pudo cargar la skin: {e}")),
+            },
+            Action::ToggleSkins => {
+                self.show_skins = !self.show_skins;
+                self.skin_list = None;
+            }
+            Action::RefreshSkins => self.skin_list = None,
+            Action::OpenSkinsFolder => {
+                if let Some(dir) = settings::user_skins_dir() {
+                    match std::fs::create_dir_all(&dir) {
+                        Ok(()) => self.workers.open_file(dir),
+                        Err(e) => self.notify(format!("No se pudo crear {}: {e}", dir.display())),
+                    }
+                }
+            }
+            Action::ResetAppearance => self.appearance = Appearance::from_skin(&self.skin.skin),
             Action::FilterChanged => {
                 let (text, sort) = (self.tab.filter_text.clone(), self.tab.sort);
                 self.tab.listing.set_filter(&text, sort);
@@ -474,7 +576,7 @@ impl ExplorerApp {
 
     /// Si el panel de vista previa está abierto y el foco cambió, pide los datos nuevos.
     fn update_preview_request(&mut self) {
-        if !self.show_preview {
+        if !self.show_preview && self.layout_kind() != LayoutKind::Columnas {
             return;
         }
         let Some((path, entry)) = self.focused() else {
@@ -505,6 +607,141 @@ impl ExplorerApp {
         };
         let data = preview.as_ref().filter(|(p, _)| *p == path).and_then(|(_, d)| d.as_ref());
         Some(views::preview::Target { path, entry, type_name, data })
+    }
+
+    /// Pone una skin. `reset_appearance`: material, tema y efectos vuelven a los de
+    /// la skin (al elegirla); en la recarga en caliente solo si el TOML los cambió.
+    fn apply_skin(&mut self, loaded: Loaded, reset_appearance: bool, ctx: &egui::Context) {
+        let window_changed = Appearance::from_skin(&loaded.skin) != Appearance::from_skin(&self.skin.skin);
+        let layout_changed = loaded.skin.layout != self.skin.skin.layout;
+        self.skin = loaded;
+        self.skin_rev += 1;
+        if reset_appearance || window_changed {
+            self.appearance = Appearance::from_skin(&self.skin.skin);
+        }
+        if reset_appearance || layout_changed {
+            let layout = &self.skin.skin.layout;
+            self.tab.view = view_of(layout.default_view);
+            self.show_preview = layout.preview_pane;
+            self.tab.scroll_to_focus = true;
+        }
+        self.miller = Miller::default();
+        self.install_fonts(ctx);
+        self.skin_watch.set(self.skin.dir.as_deref());
+        self.skin_list = None;
+    }
+
+    /// Recarga en caliente: 150 ms después del último cambio en la carpeta de la
+    /// skin. Si el TOML tiene un error se queda la skin anterior y se avisa.
+    fn skin_tick(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.skin_dirty else { return };
+        let wait = Duration::from_millis(150);
+        if t.elapsed() < wait {
+            ctx.request_repaint_after(wait - t.elapsed());
+            return;
+        }
+        self.skin_dirty = None;
+        match self.catalog.load(&self.skin.id) {
+            Ok(loaded) => {
+                if loaded.skin != self.skin.skin {
+                    self.apply_skin(loaded, false, ctx);
+                    self.notify("Skin recargada".into());
+                }
+            }
+            Err(e) => self.notify(format!("La skin tiene un error y se mantiene la anterior. {e}")),
+        }
+    }
+
+    /// Guarda los ajustes cuando llevan 1 s sin cambiar (mover el deslizador del
+    /// tinte no escribe en disco 60 veces por segundo).
+    fn settings_tick(&mut self, ctx: &egui::Context) {
+        if !self.persist {
+            return;
+        }
+        let skin_appearance = Appearance::from_skin(&self.skin.skin);
+        self.settings.skin = self.skin.id.clone();
+        self.settings.show_hidden = self.show_hidden;
+        self.settings.appearance = (self.appearance != skin_appearance).then(|| self.appearance.into());
+        if self.settings == self.saved_settings {
+            self.settings_dirty = None;
+            return;
+        }
+        let t = *self.settings_dirty.get_or_insert_with(Instant::now);
+        let wait = Duration::from_secs(1);
+        if t.elapsed() < wait {
+            ctx.request_repaint_after(wait - t.elapsed());
+            return;
+        }
+        self.settings_dirty = None;
+        // Si no se puede guardar (disco lleno, sin permiso), la app sigue igual.
+        let _ = settings::save(&self.settings);
+        self.saved_settings = self.settings.clone();
+    }
+
+    fn layout_kind(&self) -> LayoutKind {
+        self.skin.skin.layout.kind
+    }
+
+    /// En la distribución "columnas", carga la carpeta superior y la del elemento
+    /// con el foco (si es una carpeta) cuando cambian.
+    fn miller_sync(&mut self) {
+        let Location::Path(dir) = self.tab.location() else {
+            self.miller = Miller::default();
+            return;
+        };
+        let opts = ListOptions { show_hidden: self.show_hidden, ..Default::default() };
+        let want_parent = dir.parent().map(|p| p.to_path_buf());
+        let want_child = focused_in(&self.tab).filter(|(_, e)| e.is_dir()).map(|(p, _)| p);
+        for (slot, want) in [(&mut self.miller.parent, want_parent), (&mut self.miller.child, want_child)] {
+            if slot.as_ref().map(|c| &c.path) == want.as_ref() {
+                continue;
+            }
+            // Reemplazar la columna suelta el listado anterior, que cancela su hilo.
+            *slot = want.map(|path| {
+                let (generation, cancel) = self.workers.list(path.clone(), opts.clone());
+                Column { path, listing: Listing::new(generation, cancel) }
+            });
+        }
+    }
+
+    /// Fuentes de la skin: el primer archivo de cada lista que exista.
+    ///
+    /// No las incluimos en el ejecutable: Segoe UI, Cascadia o Georgia son de
+    /// Microsoft y no se pueden redistribuir, pero sí usar las que ya trae
+    /// Windows. Leer ~1 MB al arrancar cuesta ~1 ms con el archivo en caché. Las
+    /// fuentes por defecto de egui quedan detrás como respaldo para los símbolos
+    /// que falten.
+    fn install_fonts(&mut self, ctx: &egui::Context) {
+        let f = &self.skin.skin.fonts;
+        let key = (f.ui.clone(), f.mono.clone(), self.skin.dir.clone());
+        if self.applied_fonts.as_ref() == Some(&key) {
+            return;
+        }
+        let windows = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("Fonts");
+        let read = |list: &[String]| {
+            list.iter().find_map(|name| {
+                // Nombre suelto: carpeta de fuentes de Windows. Con barras: relativa a la skin.
+                let path = if name.contains(['/', '\\']) {
+                    self.skin.dir.as_ref()?.join(name)
+                } else {
+                    windows.join(name)
+                };
+                std::fs::read(path).ok()
+            })
+        };
+        let mut fonts = egui::FontDefinitions::default();
+        for (id, list, family) in
+            [("skin-ui", &f.ui, egui::FontFamily::Proportional), ("skin-mono", &f.mono, egui::FontFamily::Monospace)]
+        {
+            if let Some(bytes) = read(list) {
+                fonts.font_data.insert(id.into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+                if let Some(chain) = fonts.families.get_mut(&family) {
+                    chain.insert(0, id.into());
+                }
+            }
+        }
+        ctx.set_fonts(fonts);
+        self.applied_fonts = Some(key);
     }
 
     fn current_dir(&self) -> Option<PathBuf> {
@@ -649,7 +886,19 @@ impl ExplorerApp {
         if was_typing || ctx.egui_wants_keyboard_input() {
             return;
         }
-        self.typeahead(ctx);
+        let vim = self.skin.skin.keys.preset == KeyPreset::Vim;
+        // Con teclas de Vim las letras son órdenes, no "escribir para saltar".
+        let typed: Vec<char> = if vim {
+            ctx.input(|i| {
+                if i.modifiers.command || i.modifiers.alt {
+                    return Vec::new();
+                }
+                i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.chars()) } else { None }).flatten().collect()
+            })
+        } else {
+            self.typeahead(ctx);
+            Vec::new()
+        };
         let tab = &mut self.tab;
         let rows = tab.listing.order.len();
         // En las cuadrículas, arriba/abajo saltan una fila entera de elementos.
@@ -667,6 +916,28 @@ impl ExplorerApp {
             .collect();
             (i.modifiers, keys)
         });
+        let mut keys = keys;
+        // Teclas de Vim (skin "Columnas"). Se leen como texto, no como teclas, para
+        // que `/` y `:` funcionen igual con cualquier distribución de teclado.
+        for ch in typed {
+            match ch {
+                'j' => keys.push(Key::ArrowDown),
+                'k' => keys.push(Key::ArrowUp),
+                'g' => keys.push(Key::Home),
+                'G' => keys.push(Key::End),
+                'h' => actions.push(Action::Up),
+                'l' => {
+                    if let Some(f) = tab.selection.focus
+                        && tab.listing.entries.get(f as usize).is_some_and(|e| e.is_dir())
+                    {
+                        actions.push(Action::Open(f));
+                    }
+                }
+                '/' => actions.push(Action::FocusSearch),
+                ':' => tab.address_edit = Some(address_text(tab.location())),
+                _ => {}
+            }
+        }
 
         for key in keys {
             match key {
@@ -769,18 +1040,19 @@ impl ExplorerApp {
             ThemeChoice::Light => false,
             ThemeChoice::System => ctx.system_theme().is_none_or(|t| t == Theme::Dark),
         };
-        if self.applied_style != Some((dark, a.animations)) {
-            self.palette = Palette::cristal(dark);
+        if self.applied_style != Some((dark, a.animations, self.skin_rev)) {
+            self.palette = Palette::from_skin(&self.skin.skin, dark);
             ctx.set_theme(if dark { ThemePreference::Dark } else { ThemePreference::Light });
             let visuals = theme::visuals(dark, &self.palette);
             ctx.set_visuals_of(if dark { Theme::Dark } else { Theme::Light }, visuals);
             ctx.all_styles_mut(|s| {
                 // Animaciones de menos de 150 ms, o ninguna.
-                s.animation_time = if a.animations { 0.12 } else { 0.0 };
+                let ms = self.skin.skin.effects.animation_ms.min(150) as f32;
+                s.animation_time = if a.animations { ms / 1000.0 } else { 0.0 };
                 s.spacing.button_padding = egui::vec2(8.0, 4.0);
             });
             self.icons.clear();
-            self.applied_style = Some((dark, a.animations));
+            self.applied_style = Some((dark, a.animations, self.skin_rev));
         }
         if self.applied_backdrop != Some((a.material, dark)) {
             if let Err(e) = rx_win::set_backdrop(frame, a.material, dark) {
@@ -866,6 +1138,17 @@ impl eframe::App for ExplorerApp {
         self.thumbs.next_frame();
         self.watch_tick(&ctx);
         self.update_preview_request();
+        self.skin_tick(&ctx);
+        self.settings_tick(&ctx);
+        // Distribución de la skin. "minimal" quita panel lateral y barra de comandos.
+        let layout = self.skin.skin.layout.clone();
+        let columns = layout.kind == LayoutKind::Columnas;
+        let minimal = layout.kind == LayoutKind::Minimal;
+        if columns {
+            self.miller_sync();
+        } else {
+            self.miller = Miller::default();
+        }
 
         let mut actions = Vec::new();
         let mut visible_rows = 0;
@@ -903,16 +1186,20 @@ impl eframe::App for ExplorerApp {
             show_hidden: self.show_hidden,
             show_preview: self.show_preview,
         };
-        egui::Panel::top("commands")
-            .frame(Frame::NONE.inner_margin(Margin { left: 8, right: 8, top: 0, bottom: 6 }))
-            .show(ui, |ui| views::commands::show(ui, &mut g, &enabled, &mut actions));
+        if layout.command_bar && !minimal {
+            egui::Panel::top("commands")
+                .frame(Frame::NONE.inner_margin(Margin { left: 8, right: 8, top: 0, bottom: 6 }))
+                .show(ui, |ui| views::commands::show(ui, &mut g, &enabled, &mut actions));
+        }
 
-        egui::Panel::bottom("status")
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(14, 4)))
-            .show(ui, |ui| {
-                let notice = self.notice.as_ref().map(|n| n.0.as_str());
-                views::status::show(ui, &g, &self.tab, notice);
-            });
+        if layout.status_bar {
+            egui::Panel::bottom("status")
+                .frame(Frame::NONE.inner_margin(Margin::symmetric(14, 4)))
+                .show(ui, |ui| {
+                    let notice = self.notice.as_ref().map(|n| n.0.as_str());
+                    views::status::show(ui, &g, &self.tab, notice);
+                });
+        }
 
         if !self.jobs.views.is_empty() {
             egui::Panel::bottom("jobs")
@@ -920,9 +1207,10 @@ impl eframe::App for ExplorerApp {
                 .show(ui, |ui| views::dialogs::jobs_panel(ui, &mut g, &self.jobs.views));
         }
 
-        egui::Panel::left("sidebar")
+        if layout.sidebar && !minimal {
+            egui::Panel::left("sidebar")
             .resizable(true)
-            .default_size(230.0)
+            .default_size(layout.sidebar_width.clamp(160.0, 420.0))
             .size_range(160.0..=420.0)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(8, 0)).fill(palette.panel))
             .show(ui, |ui| {
@@ -930,8 +1218,9 @@ impl eframe::App for ExplorerApp {
                     views::sidebar::show(ui, &mut g, self.tab.location(), &self.quick, &self.drives, &mut actions);
                 });
             });
+        }
 
-        if self.show_preview {
+        if self.show_preview && !columns {
             egui::Panel::right("preview")
                 .resizable(true)
                 .default_size(300.0)
@@ -952,6 +1241,29 @@ impl eframe::App for ExplorerApp {
             content.show(ui, |ui| match self.tab.location().clone() {
                 Location::Home => views::places::home(ui, &mut g, &self.quick, &self.drives, &mut actions),
                 Location::ThisPc => views::places::this_pc(ui, &mut g, &self.drives, &mut actions),
+                Location::Path(dir) if columns && self.tab.listing.error.is_none() => {
+                    use views::miller::{column, in_rect, pick, split};
+                    let [left, mid, right] = split(ui, &g);
+                    if let Some(col) = &self.miller.parent {
+                        let current = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+                        let picked = in_rect(ui, left, |ui| column(ui, &mut g, &col.listing, current.as_deref(), "m-parent"));
+                        if let Some(name) = picked {
+                            actions.push(pick(&col.path, &name, &col.listing));
+                        }
+                    }
+                    visible_rows = in_rect(ui, mid, |ui| views::grid::show(ui, &mut g, &mut self.tab, &mut self.thumbs, true, &mut actions));
+                    if let Some(col) = &self.miller.child {
+                        let picked = in_rect(ui, right, |ui| column(ui, &mut g, &col.listing, None, "m-child"));
+                        if let Some(name) = picked {
+                            actions.push(pick(&col.path, &name, &col.listing));
+                        }
+                    } else {
+                        in_rect(ui, right, |ui| {
+                            let target = Self::preview_target(&self.tab, &self.type_names, &self.preview);
+                            views::preview::show(ui, &mut g, &mut self.thumbs, target);
+                        });
+                    }
+                }
                 Location::Path(_) | Location::Search { .. } => {
                     if let Some(err) = &self.tab.listing.error {
                         ui.add_space(40.0);
@@ -961,7 +1273,7 @@ impl eframe::App for ExplorerApp {
                             ViewMode::Details => {
                                 views::details::show(ui, &mut g, &mut self.tab, &self.type_names, &mut self.workers, &mut actions).visible_rows
                             }
-                            ViewMode::List | ViewMode::Icons => views::grid::show(ui, &mut g, &mut self.tab, &mut self.thumbs, &mut actions),
+                            ViewMode::List | ViewMode::Icons => views::grid::show(ui, &mut g, &mut self.tab, &mut self.thumbs, false, &mut actions),
                         };
                         let searching = matches!(self.tab.location(), Location::Search { .. });
                         let filtered = !self.tab.filter_text.trim().is_empty();
@@ -986,7 +1298,12 @@ impl eframe::App for ExplorerApp {
         });
 
         if self.show_settings {
-            views::settings::show(&ctx, &mut self.show_settings, &mut self.appearance);
+            views::settings::show(&ctx, &mut self.show_settings, &mut self.appearance, &self.skin.skin.meta.name, &mut actions);
+        }
+        if self.show_skins {
+            let dark = self.applied_style.is_none_or(|s| s.0);
+            let list = self.skin_list.get_or_insert_with(|| self.catalog.list());
+            views::skins::show(&ctx, &mut self.show_skins, list, &self.skin.id, dark, &palette, &mut actions);
         }
         self.dialogs(&ctx);
         self.external_drag_and_drop(&ctx, &mut actions);
@@ -1004,6 +1321,10 @@ impl eframe::App for ExplorerApp {
             } else {
                 ctx.request_repaint_after(left);
             }
+        }
+
+        if self.appearance.crt {
+            theme::paint_crt(&ctx, &self.skin.skin.effects.crt);
         }
 
         if let Some(bench) = &mut self.bench {
@@ -1075,25 +1396,12 @@ fn address_text(loc: &Location) -> String {
     }
 }
 
-/// Usa la fuente de Windows 11 (Segoe UI Variable) si está, leyéndola del sistema.
-///
-/// No la incluimos en el ejecutable: es de Microsoft y no se puede redistribuir,
-/// pero sí usar la que ya trae Windows. Leer ~1 MB al arrancar cuesta ~1 ms con
-/// el archivo en caché. Las fuentes por defecto de egui quedan detrás como
-/// respaldo para símbolos que Segoe no tenga.
-fn install_fonts(ctx: &egui::Context) {
-    let fonts_dir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("Fonts");
-    let candidates = ["SegUIVar.ttf", "segoeui.ttf"];
-    let Some(bytes) = candidates.iter().find_map(|f| std::fs::read(fonts_dir.join(f)).ok()) else { return };
 
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("segoe".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        if let Some(list) = fonts.families.get_mut(&family)
-            && family == egui::FontFamily::Proportional
-        {
-            list.insert(0, "segoe".into());
-        }
+/// Vista inicial que pide la skin.
+fn view_of(v: DefaultView) -> ViewMode {
+    match v {
+        DefaultView::Detalles => ViewMode::Details,
+        DefaultView::Lista => ViewMode::List,
+        DefaultView::Iconos => ViewMode::Icons,
     }
-    ctx.set_fonts(fonts);
 }

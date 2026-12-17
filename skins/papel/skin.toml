@@ -1,0 +1,60 @@
+# Papel: tinta sobre papel crema, con letra con serifa (Georgia, que trae Windows).
+format = 1
+
+[meta]
+name = "Papel"
+author = "AppsBy-S"
+description = "Tinta sobre papel, letra con serifa y sin transparencias"
+
+[layout]
+row_height = 30
+
+[window]
+material = "solido"
+theme = "claro"
+tint_opacity = 1.0
+
+[fonts]
+ui = ["georgia.ttf", "times.ttf"]
+
+[colors.claro]
+tint = "#F4EFE4"
+text = "#2B2620"
+text_dim = "#7A6F60"
+accent = "#A0522D"
+selection = "#A0522D2E"
+hover = "#2B26200F"
+panel = "#FFFFFF66"
+border = "#2B262022"
+popup = "#FBF8F1"
+
+# Por si fuerzas el modo oscuro: papel envejecido.
+[colors.oscuro]
+tint = "#26221C"
+text = "#EDE6D8"
+text_dim = "#A89C88"
+accent = "#E0A070"
+selection = "#E0A07038"
+hover = "#FFFFFF10"
+panel = "#FFFFFF08"
+border = "#FFFFFF18"
+popup = "#302B24"
+
+[shape]
+radius = 3
+
+[icons.colors]
+folder = "#C49A3A"
+image = "#6B8E4E"
+video = "#7D5BA6"
+audio = "#A0527A"
+code = "#3F6E8C"
+document = "#4A6FA5"
+spreadsheet = "#4F8A5B"
+presentation = "#B5653A"
+pdf = "#A33A3A"
+text = "#8A8070"
+archive = "#A8742C"
+executable = "#5A5F8C"
+shortcut = "#3F6E8C"
+generic = "#8A8070"

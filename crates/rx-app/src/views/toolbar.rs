@@ -61,8 +61,8 @@ fn address_bar(
     actions: &mut Vec<Action>,
 ) {
     let p = g.palette;
-    ui.painter().rect_filled(rect, 6, p.panel);
-    ui.painter().rect_stroke(rect, 6, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    ui.painter().rect_filled(rect, p.radius, p.panel);
+    ui.painter().rect_stroke(rect, p.radius, Stroke::new(1.0, p.border), StrokeKind::Inside);
 
     // --- Modo edición: un campo de texto con la ruta completa -----------------
     if let Some(text) = &mut tab.address_edit {
@@ -163,8 +163,8 @@ fn address_bar(
 fn search_box(ui: &mut Ui, g: &mut Ui2, tab: &mut Tab, width: f32, focus: &mut bool, actions: &mut Vec<Action>) {
     let p = g.palette;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::hover());
-    ui.painter().rect_filled(rect, 6, p.panel);
-    ui.painter().rect_stroke(rect, 6, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    ui.painter().rect_filled(rect, p.radius, p.panel);
+    ui.painter().rect_stroke(rect, p.radius, Stroke::new(1.0, p.border), StrokeKind::Inside);
     paint_icon(ui, g, Icon::Search, p.text_dim, Rect::from_center_size(rect.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(14.0)));
     let inner = Rect::from_min_max(rect.min + Vec2::new(30.0, 4.0), rect.max - Vec2::new(8.0, 4.0));
     let hint = match tab.location() {

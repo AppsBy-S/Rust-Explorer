@@ -13,7 +13,6 @@ use rx_core::{FileKind, SortKey, format};
 use super::{Action, Ui2, elided, items, paint_icon};
 use crate::icons::Icon;
 use crate::state::Tab;
-use crate::theme::ROW_HEIGHT;
 use crate::workers::Workers;
 
 /// Lo que la vista devuelve además de las acciones.
@@ -54,16 +53,16 @@ pub fn show(
     if std::mem::take(&mut tab.scroll_to_focus)
         && let Some(row) = tab.selection.focus.and_then(|f| tab.listing.row_of(f))
     {
-        let top = row as f32 * ROW_HEIGHT;
+        let top = row as f32 * p.row_height;
         if top < offset {
             area = area.vertical_scroll_offset(top);
-        } else if top + ROW_HEIGHT > offset + view_h && view_h > 0.0 {
-            area = area.vertical_scroll_offset(top + ROW_HEIGHT - view_h);
+        } else if top + p.row_height > offset + view_h && view_h > 0.0 {
+            area = area.vertical_scroll_offset(top + p.row_height - view_h);
         }
     }
 
     let mut visible_rows = 0;
-    let output = area.show_rows(ui, ROW_HEIGHT, n, |ui, range| {
+    let output = area.show_rows(ui, p.row_height, n, |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let cols = tab.columns;
         let font = FontId::proportional(14.0);
@@ -73,7 +72,7 @@ pub fn show(
             let idx = tab.listing.order[row];
             let width = ui.available_width().max(cols.name + cols.modified + cols.kind + cols.size);
             // `click_and_drag`: la misma fila sirve para hacer clic y para arrastrar.
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::click_and_drag());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, p.row_height), Sense::click_and_drag());
             let drop_target = items::interact(ui, tab, idx, &resp, dir.as_deref(), actions);
             let entry = &tab.listing.entries[idx as usize];
 

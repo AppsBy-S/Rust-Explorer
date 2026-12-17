@@ -1,0 +1,53 @@
+# Nórdica: la paleta Nord, en la distribución minimal (sin panel lateral ni
+# barra de comandos: todo con el teclado y el clic derecho).
+format = 1
+
+[meta]
+name = "Nórdica"
+author = "AppsBy-S"
+description = "Paleta Nord en una distribución mínima y tranquila"
+
+[layout]
+kind = "minimal"
+row_height = 30
+
+[colors.oscuro]
+tint = "#2E3440"
+text = "#ECEFF4"
+text_dim = "#A3ABB9"
+accent = "#88C0D0"
+selection = "#88C0D040"
+hover = "#ECEFF412"
+panel = "#3B425266"
+border = "#4C566A80"
+popup = "#3B4252"
+
+[colors.claro]
+tint = "#ECEFF4"
+text = "#2E3440"
+text_dim = "#4C566A"
+accent = "#5E81AC"
+selection = "#5E81AC33"
+hover = "#2E344010"
+panel = "#E5E9F0AA"
+border = "#D8DEE9"
+popup = "#F5F7FA"
+
+[shape]
+radius = 8
+
+[icons.colors]
+folder = "#EBCB8B"
+image = "#A3BE8C"
+video = "#B48EAD"
+audio = "#B48EAD"
+code = "#88C0D0"
+document = "#81A1C1"
+spreadsheet = "#A3BE8C"
+presentation = "#D08770"
+pdf = "#BF616A"
+text = "#9AA3B2"
+archive = "#D08770"
+executable = "#5E81AC"
+shortcut = "#88C0D0"
+generic = "#9AA3B2"

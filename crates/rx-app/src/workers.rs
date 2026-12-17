@@ -46,6 +46,8 @@ pub enum Event {
     DragOutDone(Result<rx_win::dragdrop::DragResult, String>),
     /// Algo cambió en una carpeta vigilada (ver `watch.rs`).
     FolderChanged(PathBuf),
+    /// Cambió algo en la carpeta de la skin activa (recarga en caliente).
+    SkinChanged(PathBuf),
     /// Miniatura lista (o `None`: ese archivo no tiene). Ver `thumbs.rs`.
     Thumb { key: crate::thumbs::ThumbKey, image: Option<egui::ColorImage> },
     /// Contenido para el panel de vista previa.
