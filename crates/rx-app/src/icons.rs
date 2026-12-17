@@ -38,6 +38,13 @@ pub enum Icon {
     Delete,
     Undo,
     Close,
+    Plus,
+    Eye,
+    Search,
+    ViewDetails,
+    ViewList,
+    ViewIcons,
+    PreviewPane,
 }
 
 impl Icon {
@@ -85,6 +92,13 @@ impl Icon {
             Icon::Delete => icon!("ui-delete"),
             Icon::Undo => icon!("ui-undo"),
             Icon::Close => icon!("ui-close"),
+            Icon::Plus => icon!("ui-plus"),
+            Icon::Eye => icon!("ui-eye"),
+            Icon::Search => icon!("ui-search"),
+            Icon::ViewDetails => icon!("ui-view-details"),
+            Icon::ViewList => icon!("ui-view-list"),
+            Icon::ViewIcons => icon!("ui-view-icons"),
+            Icon::PreviewPane => icon!("ui-preview"),
         }
     }
 }
@@ -157,6 +171,13 @@ mod tests {
             Icon::Delete,
             Icon::Undo,
             Icon::Close,
+            Icon::Plus,
+            Icon::Eye,
+            Icon::Search,
+            Icon::ViewDetails,
+            Icon::ViewList,
+            Icon::ViewIcons,
+            Icon::PreviewPane,
         ]);
         for icon in all {
             let img = rasterize(icon.svg(), Color32::from_rgb(200, 100, 50), 24);

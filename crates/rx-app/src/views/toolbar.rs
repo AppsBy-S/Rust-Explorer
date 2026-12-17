@@ -9,7 +9,15 @@ use super::{Action, Ui2, icon_button, paint_icon};
 use crate::icons::Icon;
 use crate::state::Tab;
 
-pub fn show(ui: &mut Ui, g: &mut Ui2, tab: &mut Tab, drives: &[DriveInfo], show_settings: &mut bool, actions: &mut Vec<Action>) {
+pub fn show(
+    ui: &mut Ui,
+    g: &mut Ui2,
+    tab: &mut Tab,
+    drives: &[DriveInfo],
+    show_settings: &mut bool,
+    focus_search: &mut bool,
+    actions: &mut Vec<Action>,
+) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let h = &tab.history;
@@ -29,9 +37,12 @@ pub fn show(ui: &mut Ui, g: &mut Ui2, tab: &mut Tab, drives: &[DriveInfo], show_
         ui.add_space(6.0);
 
         // La barra de direcciones ocupa todo menos el botón de ajustes de la derecha.
-        let width = ui.available_width() - 40.0;
+        let search_w = (ui.available_width() * 0.25).clamp(160.0, 280.0);
+        let width = ui.available_width() - 40.0 - search_w - 6.0;
         let (rect, bg) = ui.allocate_exact_size(Vec2::new(width.max(80.0), 32.0), Sense::click());
         address_bar(ui, g, tab, drives, rect, &bg, actions);
+        ui.add_space(6.0);
+        search_box(ui, g, tab, search_w, focus_search, actions);
 
         ui.add_space(4.0);
         if icon_button(ui, g, Icon::Settings, true, "Aspecto").clicked() {
@@ -94,7 +105,7 @@ fn address_bar(
 
     let (icon, root_label) = match tab.location() {
         Location::Home => (Icon::Home, "Inicio"),
-        Location::ThisPc | Location::Path(_) => (Icon::Pc, "Este equipo"),
+        Location::ThisPc | Location::Path(_) | Location::Search { .. } => (Icon::Pc, "Este equipo"),
     };
     let (irect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
     paint_icon(ui, g, icon, p.accent, Rect::from_center_size(irect.center(), Vec2::splat(16.0)));
@@ -103,8 +114,12 @@ fn address_bar(
         actions.push(Action::Navigate(Location::ThisPc));
     }
 
-    let Location::Path(path) = tab.location() else { return };
+    let Some(path) = tab.location().dir() else { return };
     let crumbs = breadcrumbs(path);
+    let search = match tab.location() {
+        Location::Search { query, .. } => Some(query.clone()),
+        _ => None,
+    };
 
     // Si hay muchas migas, mostramos la primera, "…" y las tres últimas.
     let collapse = crumbs.len() > 5;
@@ -136,6 +151,44 @@ fn address_bar(
         if crumb(ui, g, &label).clicked() {
             actions.push(Action::Navigate(Location::Path(c.path.clone())));
         }
+    }
+    if let Some(q) = search {
+        chevron(ui, g);
+        crumb(ui, g, &format!("Resultados de «{q}»"));
+    }
+}
+
+/// Caja de búsqueda: al escribir filtra la carpeta actual al instante; con Intro
+/// busca también en todas las subcarpetas (en segundo plano).
+fn search_box(ui: &mut Ui, g: &mut Ui2, tab: &mut Tab, width: f32, focus: &mut bool, actions: &mut Vec<Action>) {
+    let p = g.palette;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::hover());
+    ui.painter().rect_filled(rect, 6, p.panel);
+    ui.painter().rect_stroke(rect, 6, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    paint_icon(ui, g, Icon::Search, p.text_dim, Rect::from_center_size(rect.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(14.0)));
+    let inner = Rect::from_min_max(rect.min + Vec2::new(30.0, 4.0), rect.max - Vec2::new(8.0, 4.0));
+    let hint = match tab.location() {
+        Location::Path(p) => format!("Buscar en {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())),
+        Location::Search { .. } => "Buscar en los resultados".into(),
+        _ => "Buscar".into(),
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    let edit = child.add(
+        TextEdit::singleline(&mut tab.filter_text)
+            .frame(egui::Frame::NONE)
+            .hint_text(hint)
+            .font(FontId::proportional(14.0))
+            .desired_width(inner.width())
+            .align(egui::Align2::LEFT_CENTER),
+    );
+    if std::mem::take(focus) {
+        edit.request_focus();
+    }
+    if edit.changed() {
+        actions.push(Action::FilterChanged);
+    }
+    if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !tab.filter_text.trim().is_empty() {
+        actions.push(Action::SearchRecursive(tab.filter_text.clone()));
     }
 }
 

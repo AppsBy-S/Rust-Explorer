@@ -5,7 +5,7 @@
 | 0 | Plan: arquitectura, framework, carpetas, formato de skin | ✅ Aprobada ([PLAN.md](PLAN.md)) |
 | 1 | Esqueleto rápido: ventana con vidrio, panel lateral, migas de pan, vista de detalles virtualizada, navegación, barra de estado | ✅ Terminada (ver abajo) |
 | 2 | Operaciones de archivos: copiar/cortar/pegar, renombrar, papelera, cola en segundo plano, arrastrar y soltar, deshacer | ✅ Terminada (ver abajo) |
-| 3 | Comodidad: pestañas, vistas, miniaturas, vista previa, búsqueda, ocultos, atajos, vigilancia en vivo | ⚪ Pendiente |
+| 3 | Comodidad: pestañas, vistas, miniaturas, vista previa, búsqueda, ocultos, atajos, vigilancia en vivo | ✅ Terminada (ver abajo) |
 | 4 | Skins: formato, recarga en caliente, distribuciones clasica/columnas/minimal, 6 skins incluidas, `SKINS.md` | ⚪ Pendiente |
 | 5 | Integración con Windows (opcional y reversible): menú nativo, abrir con, propiedades, Win+E | ⚪ Pendiente |
 
@@ -67,5 +67,30 @@ tocar la papelera ni el portapapeles reales).
 Medidas (mediana): sin cambios respecto a la Fase 1 (primer fotograma 106–110 ms, 50.000 archivos en 187 ms,
 RAM 81–84 MB).
 
-Pendiente para la Fase 3: la vista se recarga tras cada operación. Con la vigilancia en vivo (`notify`) se
-actualizará sola, también cuando otro programa cambie la carpeta.
+Resuelto en la Fase 3: la carpeta se vigila en vivo y se recarga sola sin parpadear.
+
+## Fase 3 — resultado
+
+- **Pestañas** (Ctrl+T, Ctrl+W, Ctrl+Tab, clic central en una carpeta). La tira solo aparece con dos o más.
+  Solo la pestaña visible lista y vigila su carpeta; al volver a una, se refresca sin parpadeo.
+- **Vistas** de detalles, lista e iconos grandes (botones a la derecha de la barra de comandos y
+  Ctrl+Mayús+6/5/2). Las flechas se mueven por la cuadrícula.
+- **Miniaturas** de imágenes y vídeos con `IShellItemImageFactory` (la misma caché que usa el Explorador, así
+  que no duplicamos trabajo ni disco). Dos hilos COM, se piden primero las visibles y se guardan 256 texturas
+  (LRU), unos 10 MB de GPU como mucho.
+- **Panel de vista previa** (Alt+P): imagen grande, texto o código (primeros 64 KB, UTF-8 o UTF-16) y metadatos.
+  Los archivos binarios no se intentan mostrar.
+- **Búsqueda**: al escribir, filtra la carpeta al instante (sin distinguir mayúsculas ni tildes; la ñ sigue
+  siendo ñ). Con Intro busca en todas las subcarpetas en segundo plano, con un recorredor paralelo propio
+  (2–4 hilos) que salta enlaces y puntos de montaje para no entrar en bucles. Ctrl+F, Ctrl+E y F3 ponen el
+  cursor en la caja. Navegar a otra carpeta cancela la búsqueda.
+- **Archivos ocultos**: botón del ojo o Ctrl+H.
+- **Escribir para saltar**: teclear el principio de un nombre selecciona el primero que coincide.
+- **Vigilancia en vivo** con el crate `notify` (usa `ReadDirectoryChangesW`), no recursiva y solo de la carpeta
+  visible. Los avisos se agrupan 250 ms y la recarga es "suave": el listado nuevo se llena aparte y sustituye
+  al visible al terminar, conservando selección y desplazamiento.
+
+Probado a mano en una carpeta temporal: un archivo creado desde fuera aparece solo, el filtro, la búsqueda
+recursiva (encuentra `Proyecto\src\main.rs`), la vista de iconos con miniaturas y el panel de vista previa.
+
+Medidas (mediana): primer fotograma 109–114 ms, 50.000 archivos completos en 198 ms, RAM 81–84 MB.

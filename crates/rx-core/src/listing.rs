@@ -101,7 +101,7 @@ pub fn list_dir_all(path: &Path, opts: &ListOptions) -> io::Result<(Vec<Entry>, 
 }
 
 #[cfg(windows)]
-fn to_entry(d: &std::fs::DirEntry) -> Option<Entry> {
+pub(crate) fn to_entry(d: &std::fs::DirEntry) -> Option<Entry> {
     // En Windows esto NO toca el disco: los datos vienen del propio FindNextFileW.
     let meta = d.metadata().ok()?;
     // Nombres que no son Unicode válido (posibles en NTFS) se muestran con el
@@ -113,7 +113,7 @@ fn to_entry(d: &std::fs::DirEntry) -> Option<Entry> {
 }
 
 #[cfg(not(windows))]
-fn to_entry(d: &std::fs::DirEntry) -> Option<Entry> {
+pub(crate) fn to_entry(d: &std::fs::DirEntry) -> Option<Entry> {
     // Rust Explorer es solo para Windows; esto existe para que el núcleo compile
     // (y sus tests pasen) en otros sistemas si algún día hace falta.
     let meta = d.metadata().ok()?;

@@ -24,14 +24,37 @@ use crate::bench::Bench;
 use crate::icons::IconCache;
 use crate::jobs::{JobKind, JobResult, Jobs};
 use crate::views::dialogs::ConflictAnswer;
-use crate::state::{Listing, Tab};
+use crate::preview::PreviewData;
+use crate::state::{Listing, Staging, Tab, ViewMode};
+use crate::thumbs::Thumbs;
+use crate::watch::FolderWatch;
 use crate::theme::{self, Appearance, Palette, ThemeChoice};
 use crate::views::{self, Action, DragPayload, Ui2};
 use crate::workers::{Event, Workers};
 
 pub struct ExplorerApp {
     workers: Workers,
+    /// La pestaña visible. Ver `tabs` para el truco con el que guardamos las demás.
     tab: Tab,
+    /// Todas las pestañas en orden. La posición `active` guarda un "hueco" (una
+    /// pestaña vacía) porque la de verdad está en `tab`: así el resto del código usa
+    /// `self.tab` sin índices, y cambiar de pestaña es intercambiar dos valores
+    /// (`std::mem::swap`), sin copiar listados de miles de archivos.
+    tabs: Vec<Tab>,
+    active: usize,
+    watch: FolderWatch,
+    thumbs: Thumbs,
+    show_hidden: bool,
+    show_preview: bool,
+    /// Vista previa pedida: ruta y, cuando llegan, sus datos.
+    preview: Option<(PathBuf, Option<PreviewData>)>,
+    /// La carpeta visible cambió en disco en este instante; recargamos cuando
+    /// pasen unos milisegundos sin más cambios (ver `watch_tick`).
+    dirty_since: Option<Instant>,
+    /// Pedir el foco para la caja de búsqueda en el próximo fotograma (Ctrl+F).
+    focus_search: bool,
+    /// Escribir letras con la lista activa salta al primer nombre que empiece así.
+    typeahead: (String, Instant),
     icons: IconCache,
     appearance: Appearance,
     /// Último material/tema enviado a DWM, para no repetir la llamada cada fotograma.
@@ -82,7 +105,19 @@ impl ExplorerApp {
         };
         let workers = Workers::new(cc.egui_ctx.clone());
         let jobs = Jobs::new(cc.egui_ctx.clone(), workers.sender());
+        let watch = FolderWatch::new(workers.sender(), cc.egui_ctx.clone());
+        let thumbs = Thumbs::new(workers.sender(), cc.egui_ctx.clone());
         let mut app = Self {
+            tabs: vec![Tab::new(Location::Home)],
+            active: 0,
+            watch,
+            thumbs,
+            show_hidden: false,
+            show_preview: false,
+            preview: None,
+            dirty_since: None,
+            focus_search: false,
+            typeahead: (String::new(), Instant::now()),
             workers,
             jobs,
             undo: UndoStack::default(),
@@ -118,51 +153,137 @@ impl ExplorerApp {
         self.tab.selection.clear();
         self.tab.address_edit = None;
         self.tab.rename = None;
+        self.tab.staging = None;
+        self.dirty_since = None;
+        let opts = ListOptions { show_hidden: self.show_hidden, ..Default::default() };
         // Clonamos la ubicación para no tener prestado `self.tab` mientras lo modificamos.
-        let title = match self.tab.location().clone() {
+        match self.tab.location().clone() {
             Location::Path(path) => {
-                let generation = self.workers.list(path.clone(), ListOptions::default());
-                self.tab.listing = Listing::new(generation);
-                path.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string())
+                // Al cambiar de carpeta se vacía la caja de búsqueda, como en Windows.
+                self.tab.filter_text.clear();
+                let (generation, cancel) = self.workers.list(path, opts);
+                self.tab.listing = Listing::new(generation, cancel);
+            }
+            Location::Search { root, query } => {
+                let (generation, cancel) = self.workers.search(root, query, self.show_hidden);
+                self.tab.listing = Listing::new(generation, cancel);
             }
             Location::ThisPc => {
                 self.tab.listing = Listing::empty();
                 self.workers.refresh_drives();
-                "Este equipo".into()
             }
-            Location::Home => {
-                self.tab.listing = Listing::empty();
-                "Inicio".into()
+            Location::Home => self.tab.listing = Listing::empty(),
+        }
+        self.after_location_change(ctx);
+    }
+
+    /// Título de la ventana, carpeta vigilada y vista previa tras cambiar de sitio o de pestaña.
+    fn after_location_change(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Title(format!("{} — Rust Explorer", self.tab.title())));
+        self.watch.set(self.tab.location().as_path());
+        self.preview = None;
+    }
+
+    /// Recarga "suave" de la carpeta visible: el listado nuevo se llena aparte y
+    /// reemplaza al actual al terminar, conservando la selección por nombre (o
+    /// seleccionando `select`, si se da). Ver `Staging`.
+    fn soft_refresh(&mut self, select: Option<Vec<String>>, rename: Option<String>) {
+        let Location::Path(path) = self.tab.location().clone() else { return };
+        let (kept, focus) = self.tab.selection_names();
+        let select = select.unwrap_or(kept);
+        let opts = ListOptions { show_hidden: self.show_hidden, ..Default::default() };
+        let (generation, cancel) = self.workers.list(path.clone(), opts);
+        self.thumbs.forget_dir(&path);
+        self.tab.staging = Some(Staging { listing: Listing::new(generation, cancel), select, focus, rename });
+    }
+
+    /// Recarga cuando la carpeta lleva 250 ms sin cambiar (los cambios llegan a
+    /// ráfagas: copiar mil archivos son miles de avisos, pero una sola recarga).
+    fn watch_tick(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.dirty_since else { return };
+        let wait = Duration::from_millis(250);
+        if t.elapsed() >= wait && self.tab.staging.is_none() {
+            self.dirty_since = None;
+            self.soft_refresh(None, None);
+        } else {
+            ctx.request_repaint_after(wait.saturating_sub(t.elapsed()).max(Duration::from_millis(20)));
+        }
+    }
+
+    /// La pestaña (y si es su recarga suave) a la que pertenece un listado.
+    fn tab_for(&mut self, generation: u64) -> Option<(&mut Tab, bool)> {
+        std::iter::once(&mut self.tab).chain(self.tabs.iter_mut()).find_map(|t| {
+            if t.listing.generation == generation && generation != 0 {
+                Some((t, false))
+            } else if t.staging.as_ref().is_some_and(|s| s.listing.generation == generation) {
+                Some((t, true))
+            } else {
+                None
             }
-        };
-        ctx.send_viewport_cmd(ViewportCommand::Title(format!("{title} — Rust Explorer")));
+        })
     }
 
     fn drain_events(&mut self, ctx: &egui::Context) {
         // `try_iter` no bloquea: recoge lo que haya ahora mismo y sigue.
         while let Ok(event) = self.workers.rx.try_recv() {
             match event {
-                Event::Batch { generation, entries } if generation == self.tab.listing.generation => {
-                    let from = self.tab.listing.entries.len();
-                    self.tab.listing.push_batch(entries, self.tab.sort);
-                    self.apply_pending(from);
+                Event::Batch { generation, entries } => {
+                    let is_active = self.tab.listing.generation == generation;
+                    let Some((tab, staging)) = self.tab_for(generation) else { continue }; // ya nadie lo mira
+                    let sort = tab.sort;
+                    if staging {
+                        if let Some(st) = &mut tab.staging {
+                            st.listing.push_batch(entries, sort);
+                        }
+                    } else {
+                        let from = tab.listing.entries.len();
+                        tab.listing.push_batch(entries, sort);
+                        if is_active {
+                            self.apply_pending(from);
+                        }
+                    }
                 }
-                Event::Done { generation, elapsed, summary } if generation == self.tab.listing.generation => {
-                    self.tab.listing.loading = false;
-                    self.tab.listing.hidden = summary.hidden_skipped;
-                    self.tab.listing.elapsed = Some(elapsed);
-                    self.tab.scroll_to_focus = true;
-                    self.pending_select.clear();
-                    self.pending_rename = None;
+                Event::Done { generation, elapsed, summary } => {
+                    let Some((tab, staging)) = self.tab_for(generation) else { continue };
+                    if staging {
+                        if let Some(st) = &mut tab.staging {
+                            st.listing.loading = false;
+                            st.listing.hidden = summary.hidden_skipped;
+                            st.listing.elapsed = Some(elapsed);
+                        }
+                        tab.finish_staging();
+                    } else {
+                        tab.listing.loading = false;
+                        tab.listing.hidden = summary.hidden_skipped;
+                        tab.listing.elapsed = Some(elapsed);
+                        tab.scroll_to_focus = true;
+                        self.pending_select.clear();
+                        self.pending_rename = None;
+                    }
                 }
-                Event::Failed { generation, error } if generation == self.tab.listing.generation => {
-                    self.tab.listing.loading = false;
-                    self.tab.listing.error = Some(error);
+                Event::Failed { generation, error } => {
+                    let Some((tab, staging)) = self.tab_for(generation) else { continue };
+                    if staging {
+                        // La carpeta desapareció o ya no se puede leer: lo mostramos.
+                        tab.staging = None;
+                        tab.listing = Listing::empty();
+                    }
+                    tab.listing.loading = false;
+                    tab.listing.error = Some(error);
                 }
-                // Lotes de una carpeta que ya no estamos viendo: se descartan.
-                Event::Batch { .. } | Event::Done { .. } | Event::Failed { .. } => {}
+                Event::FolderChanged(path) => {
+                    if self.tab.location().as_path() == Some(path.as_path()) {
+                        self.dirty_since.get_or_insert_with(Instant::now);
+                    }
+                }
+                Event::Thumb { key, image } => self.thumbs.on_ready(ctx, key, image),
+                Event::Preview { path, data } => {
+                    if let Some((p, slot)) = &mut self.preview
+                        && *p == path
+                    {
+                        *slot = Some(data);
+                    }
+                }
                 Event::TypeName { ext, name } => {
                     self.type_names.insert(ext, name);
                 }
@@ -211,7 +332,7 @@ impl ExplorerApp {
             }
             Action::Refresh => self.load_current(ctx),
             Action::Open(idx) => {
-                let Some(dir) = self.tab.location().as_path().map(|p| p.to_path_buf()) else { return };
+                let Some(dir) = self.tab.location().dir().map(|p| p.to_path_buf()) else { return };
                 let entry = &self.tab.listing.entries[idx as usize];
                 let path = dir.join(&*entry.name);
                 if entry.is_dir() {
@@ -293,7 +414,97 @@ impl ExplorerApp {
                 self.jobs.submit(JobKind::Transfer { kind, sources, dest });
             }
             Action::DragOut(paths) => self.workers.drag_out(paths),
+
+            // --- Fase 3 ---
+            Action::OpenInNewTab(path) => self.new_tab(Location::Path(path), false, ctx),
+            Action::NewTab => {
+                let here = self.tab.location().clone();
+                self.new_tab(here, true, ctx);
+            }
+            Action::CloseTab(i) => self.close_tab(i, ctx),
+            Action::SelectTab(i) => self.select_tab(i, ctx),
+            Action::CycleTab(forward) => {
+                let n = self.tabs.len();
+                let next = if forward { (self.active + 1) % n } else { (self.active + n - 1) % n };
+                self.select_tab(next, ctx);
+            }
+            Action::SetView(view) => {
+                self.tab.view = view;
+                self.tab.scroll_to_focus = true;
+            }
+            Action::ToggleHidden => {
+                self.show_hidden = !self.show_hidden;
+                let state = if self.show_hidden { "Se muestran" } else { "Se ocultan" };
+                self.notify(format!("{state} los archivos ocultos"));
+                match self.tab.location() {
+                    Location::Path(_) => self.soft_refresh(None, None),
+                    Location::Search { .. } => self.load_current(ctx),
+                    _ => {}
+                }
+            }
+            Action::TogglePreview => self.show_preview = !self.show_preview,
+            Action::FocusSearch => self.focus_search = true,
+            Action::SearchRecursive(query) => {
+                let query = query.trim().to_string();
+                if let Some(root) = self.tab.location().dir().map(|p| p.to_path_buf())
+                    && !query.is_empty()
+                {
+                    self.tab.filter_text.clear();
+                    self.apply(Action::Navigate(Location::Search { root, query }), ctx);
+                }
+            }
+            Action::FilterChanged => {
+                let (text, sort) = (self.tab.filter_text.clone(), self.tab.sort);
+                self.tab.listing.set_filter(&text, sort);
+                // La selección puede apuntar a filas ocultas por el filtro: fuera.
+                let visible: std::collections::HashSet<u32> = self.tab.listing.order.iter().copied().collect();
+                self.tab.selection.items.retain(|i| visible.contains(i));
+                if self.tab.selection.focus.is_some_and(|f| !visible.contains(&f)) {
+                    self.tab.selection.focus = None;
+                }
+            }
         }
+    }
+
+
+    /// El elemento con el foco y su ruta completa, si lo hay.
+    fn focused(&self) -> Option<(PathBuf, &rx_core::Entry)> {
+        focused_in(&self.tab)
+    }
+
+    /// Si el panel de vista previa está abierto y el foco cambió, pide los datos nuevos.
+    fn update_preview_request(&mut self) {
+        if !self.show_preview {
+            return;
+        }
+        let Some((path, entry)) = self.focused() else {
+            self.preview = None;
+            return;
+        };
+        if self.preview.as_ref().is_some_and(|(p, _)| *p == path) {
+            return;
+        }
+        let (kind, is_dir) = (entry.kind, entry.is_dir());
+        self.workers.preview(path.clone(), kind, is_dir);
+        self.preview = Some((path, None));
+    }
+
+    /// Datos para el panel de vista previa. Es una función suelta (no un método)
+    /// para poder usarla mientras otra parte de `self` (los iconos) está prestada.
+    fn preview_target<'a>(
+        tab: &'a Tab,
+        type_names: &'a HashMap<Option<String>, String>,
+        preview: &'a Option<(PathBuf, Option<PreviewData>)>,
+    ) -> Option<views::preview::Target<'a>> {
+        let (path, entry) = focused_in(tab)?;
+        let key = if entry.is_dir() { None } else { entry.extension().map(str::to_lowercase) };
+        let type_name = match type_names.get(&key) {
+            Some(n) => n.clone(),
+            None if entry.is_dir() => "Carpeta de archivos".into(),
+            None => "Archivo".into(),
+        };
+        let data = preview.as_ref().filter(|(p, _)| *p == path).and_then(|(_, d)| d.as_ref());
+        Some(views::preview::Target { path, entry, type_name, data })
     }
 
     fn current_dir(&self) -> Option<PathBuf> {
@@ -336,16 +547,60 @@ impl ExplorerApp {
     }
 
     /// Vuelve a leer la carpeta actual conservando lo seleccionado.
-    fn reload_keeping_selection(&mut self, ctx: &egui::Context) {
-        let names: Vec<String> = self
-            .tab
-            .selection
-            .items
-            .iter()
-            .map(|&i| self.tab.listing.entries[i as usize].name.to_string())
-            .collect();
-        self.load_current(ctx);
-        self.pending_select = names;
+    fn reload_keeping_selection(&mut self, _ctx: &egui::Context) {
+        self.soft_refresh(None, None);
+    }
+
+    /// Abre una pestaña nueva en `loc`, a la derecha de la actual.
+    fn new_tab(&mut self, loc: Location, activate: bool, ctx: &egui::Context) {
+        let mut tab = Tab::new(loc);
+        tab.view = self.tab.view;
+        tab.sort = self.tab.sort;
+        let pos = self.active + 1;
+        self.tabs.insert(pos, tab);
+        if activate {
+            self.select_tab(pos, ctx);
+        } else {
+            // Una pestaña en segundo plano se lista cuando se muestre por primera vez.
+            self.notify("Abierta en una pestaña nueva".into());
+        }
+    }
+
+    /// Cambia de pestaña con el intercambio descrito en `tabs`.
+    fn select_tab(&mut self, i: usize, ctx: &egui::Context) {
+        if i == self.active || i >= self.tabs.len() {
+            return;
+        }
+        // 1. La pestaña visible vuelve a su sitio; 2. sacamos la nueva de su sitio.
+        std::mem::swap(&mut self.tab, &mut self.tabs[self.active]);
+        std::mem::swap(&mut self.tab, &mut self.tabs[i]);
+        self.active = i;
+        self.tab.rename = None;
+        self.after_location_change(ctx);
+        // Si nunca se cargó, se carga; si ya tenía datos, se refresca sin parpadeo
+        // (pudo cambiar mientras no se miraba: solo vigilamos la pestaña visible).
+        let never_loaded = self.tab.listing.generation == 0 && matches!(self.tab.location(), Location::Path(_) | Location::Search { .. });
+        if never_loaded {
+            self.load_current(ctx);
+        } else {
+            self.soft_refresh(None, None);
+        }
+    }
+
+    fn close_tab(&mut self, i: usize, ctx: &egui::Context) {
+        if self.tabs.len() <= 1 || i >= self.tabs.len() {
+            return;
+        }
+        if i == self.active {
+            // Pasamos a la vecina y luego quitamos la que estaba visible.
+            let next = if i + 1 < self.tabs.len() { i + 1 } else { i - 1 };
+            self.select_tab(next, ctx);
+        }
+        // Quitar la pestaña libera su listado (y cancela su hilo si seguía listando).
+        self.tabs.remove(i);
+        if self.active > i {
+            self.active -= 1;
+        }
     }
 
     /// Una operación ha terminado: deshacer, avisos y recargar la vista.
@@ -365,20 +620,16 @@ impl ExplorerApp {
             self.op_errors = Some(result.errors);
         }
 
-        // Sin vigilancia de carpetas todavía (llega en la Fase 3 con `notify`),
-        // recargamos la carpeta actual tras cada operación.
+        // La vigilancia en vivo también recargaría, pero aquí sabemos QUÉ hay que
+        // seleccionar (lo pegado, lo renombrado) o renombrar (la carpeta nueva).
+        let _ = ctx;
         let Some(dir) = self.current_dir() else { return };
         let here = |p: &PathBuf| p.parent() == Some(dir.as_path());
         let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
         let select: Vec<String> = result.select.iter().filter(|p| here(p)).filter_map(name).collect();
         let rename = result.start_rename.as_ref().filter(|p| here(p)).and_then(name);
-        if select.is_empty() && rename.is_none() {
-            self.reload_keeping_selection(ctx);
-        } else {
-            self.load_current(ctx);
-            self.pending_select = select;
-            self.pending_rename = rename;
-        }
+        let select = if select.is_empty() { None } else { Some(select) };
+        self.soft_refresh(select, rename);
     }
 
     /// Atajos de teclado. Solo si ningún campo de texto tiene el foco.
@@ -398,14 +649,18 @@ impl ExplorerApp {
         if was_typing || ctx.egui_wants_keyboard_input() {
             return;
         }
+        self.typeahead(ctx);
         let tab = &mut self.tab;
         let rows = tab.listing.order.len();
+        // En las cuadrículas, arriba/abajo saltan una fila entera de elementos.
+        let cols = if tab.view == ViewMode::Details { 1 } else { tab.grid_cols.max(1) };
         let (m, keys) = ctx.input(|i| {
             let keys: Vec<Key> = [
                 Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End,
                 Key::PageUp, Key::PageDown, Key::Enter, Key::Backspace, Key::F5, Key::F4,
                 Key::L, Key::D, Key::A, Key::Escape, Key::F2, Key::Delete, Key::C, Key::X, Key::V,
-                Key::Z, Key::N,
+                Key::Z, Key::N, Key::F, Key::E, Key::F3, Key::T, Key::W, Key::Tab, Key::H, Key::P,
+                Key::Num2, Key::Num5, Key::Num6,
             ]
             .into_iter()
             .filter(|&k| i.key_pressed(k))
@@ -434,22 +689,35 @@ impl ExplorerApp {
                 Key::V if m.command => actions.push(Action::Paste),
                 Key::Z if m.command => actions.push(Action::Undo),
                 Key::N if m.command && m.shift => actions.push(Action::NewFolder),
+                Key::F | Key::E if m.command => actions.push(Action::FocusSearch),
+                Key::F3 => actions.push(Action::FocusSearch),
+                Key::T if m.command => actions.push(Action::NewTab),
+                Key::W if m.command => actions.push(Action::CloseTab(self.active)),
+                Key::Tab if m.ctrl => actions.push(Action::CycleTab(!m.shift)),
+                Key::H if m.command => actions.push(Action::ToggleHidden),
+                Key::P if m.alt => actions.push(Action::TogglePreview),
+                // Los mismos atajos que el Explorador para cambiar de vista.
+                Key::Num2 if m.command && m.shift => actions.push(Action::SetView(ViewMode::Icons)),
+                Key::Num5 if m.command && m.shift => actions.push(Action::SetView(ViewMode::List)),
+                Key::Num6 if m.command && m.shift => actions.push(Action::SetView(ViewMode::Details)),
                 Key::Enter => {
                     if let Some(f) = tab.selection.focus {
                         actions.push(Action::Open(f));
                     }
                 }
-                Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::PageUp | Key::PageDown
-                    if rows > 0 && !m.alt =>
+                Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::ArrowLeft | Key::ArrowRight
+                    if rows > 0 && !m.alt && (cols > 1 || !matches!(key, Key::ArrowLeft | Key::ArrowRight)) =>
                 {
                     let current = tab.selection.focus.and_then(|f| tab.listing.row_of(f));
-                    let page = 15;
+                    let page = 15 * cols;
                     let target = match (key, current) {
                         (Key::Home, _) => 0,
                         (Key::End, _) => rows - 1,
                         (_, None) => 0,
-                        (Key::ArrowUp, Some(r)) => r.saturating_sub(1),
-                        (Key::ArrowDown, Some(r)) => (r + 1).min(rows - 1),
+                        (Key::ArrowUp, Some(r)) => r.saturating_sub(cols),
+                        (Key::ArrowDown, Some(r)) => (r + cols).min(rows - 1),
+                        (Key::ArrowLeft, Some(r)) => r.saturating_sub(1),
+                        (Key::ArrowRight, Some(r)) => (r + 1).min(rows - 1),
                         (Key::PageUp, Some(r)) => r.saturating_sub(page),
                         (Key::PageDown, Some(r)) => (r + page).min(rows - 1),
                         _ => 0,
@@ -464,6 +732,32 @@ impl ExplorerApp {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Escribir con la lista activa salta al primer elemento cuyo nombre empieza
+    /// por lo escrito (como en el Explorador). Tras 1 s sin teclear, se empieza de nuevo.
+    fn typeahead(&mut self, ctx: &egui::Context) {
+        let typed: String = ctx.input(|i| {
+            if i.modifiers.command || i.modifiers.alt {
+                return String::new();
+            }
+            i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.as_str()) } else { None }).collect()
+        });
+        if typed.is_empty() || typed.trim().is_empty() && self.typeahead.0.is_empty() {
+            return;
+        }
+        if self.typeahead.1.elapsed() > Duration::from_secs(1) {
+            self.typeahead.0.clear();
+        }
+        self.typeahead.0.push_str(&typed.to_lowercase());
+        self.typeahead.1 = Instant::now();
+        let prefix = self.typeahead.0.clone();
+        let tab = &mut self.tab;
+        let hit = tab.listing.order.iter().copied().find(|&i| tab.listing.entries[i as usize].name.to_lowercase().starts_with(&prefix));
+        if let Some(idx) = hit {
+            tab.selection.select_only(idx);
+            tab.scroll_to_focus = true;
         }
     }
 
@@ -569,15 +863,33 @@ impl eframe::App for ExplorerApp {
         let opacity = if self.appearance.material == Material::Solid { 1.0 } else { self.appearance.tint_opacity };
         ui.painter().rect_filled(ui.max_rect(), 0, self.palette.tint.gamma_multiply(opacity));
 
+        self.thumbs.next_frame();
+        self.watch_tick(&ctx);
+        self.update_preview_request();
+
         let mut actions = Vec::new();
         let mut visible_rows = 0;
         let palette = self.palette;
         let mut g = Ui2 { icons: &mut self.icons, palette: &palette };
 
+        // Pestañas: solo se muestra la tira si hay más de una (menos ruido).
+        if self.tabs.len() > 1 {
+            let titles: Vec<String> =
+                (0..self.tabs.len()).map(|i| if i == self.active { self.tab.title() } else { self.tabs[i].title() }).collect();
+            egui::Panel::top("tabs").frame(Frame::NONE.inner_margin(Margin { left: 8, right: 8, top: 6, bottom: 0 })).show(ui, |ui| {
+                match views::tabs::show(ui, &mut g, &titles, self.active) {
+                    Some(views::tabs::TabAction::Select(i)) => actions.push(Action::SelectTab(i)),
+                    Some(views::tabs::TabAction::Close(i)) => actions.push(Action::CloseTab(i)),
+                    Some(views::tabs::TabAction::New) => actions.push(Action::NewTab),
+                    None => {}
+                }
+            });
+        }
+
         egui::Panel::top("toolbar")
             .frame(Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
             .show(ui, |ui| {
-                views::toolbar::show(ui, &mut g, &mut self.tab, &self.drives, &mut self.show_settings, &mut actions);
+                views::toolbar::show(ui, &mut g, &mut self.tab, &self.drives, &mut self.show_settings, &mut self.focus_search, &mut actions);
             });
 
         let in_folder = matches!(self.tab.location(), Location::Path(_));
@@ -587,6 +899,9 @@ impl eframe::App for ExplorerApp {
             single_selection: self.tab.selection.focus.is_some(),
             can_undo: !self.undo.is_empty(),
             undo_hint: self.undo.peek().map(|r| r.describe()).unwrap_or_default(),
+            view: self.tab.view,
+            show_hidden: self.show_hidden,
+            show_preview: self.show_preview,
         };
         egui::Panel::top("commands")
             .frame(Frame::NONE.inner_margin(Margin { left: 8, right: 8, top: 0, bottom: 6 }))
@@ -616,6 +931,18 @@ impl eframe::App for ExplorerApp {
                 });
             });
 
+        if self.show_preview {
+            egui::Panel::right("preview")
+                .resizable(true)
+                .default_size(300.0)
+                .size_range(200.0..=640.0)
+                .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 4)).fill(palette.panel))
+                .show(ui, |ui| {
+                    let target = Self::preview_target(&self.tab, &self.type_names, &self.preview);
+                    views::preview::show(ui, &mut g, &mut self.thumbs, target);
+                });
+        }
+
         egui::CentralPanel::no_frame().show(ui, |ui| {
             // Archivos que otra app arrastra sobre la ventana: marco de color.
             if in_folder && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
@@ -625,19 +952,30 @@ impl eframe::App for ExplorerApp {
             content.show(ui, |ui| match self.tab.location().clone() {
                 Location::Home => views::places::home(ui, &mut g, &self.quick, &self.drives, &mut actions),
                 Location::ThisPc => views::places::this_pc(ui, &mut g, &self.drives, &mut actions),
-                Location::Path(_) => {
+                Location::Path(_) | Location::Search { .. } => {
                     if let Some(err) = &self.tab.listing.error {
                         ui.add_space(40.0);
                         ui.vertical_centered(|ui| ui.label(egui::RichText::new(err).size(15.0).color(palette.text_dim)));
                     } else {
-                        let out = views::details::show(ui, &mut g, &mut self.tab, &self.type_names, &mut self.workers, &mut actions);
-                        visible_rows = out.visible_rows;
-                        if !self.tab.listing.loading && self.tab.listing.entries.is_empty() {
+                        visible_rows = match self.tab.view {
+                            ViewMode::Details => {
+                                views::details::show(ui, &mut g, &mut self.tab, &self.type_names, &mut self.workers, &mut actions).visible_rows
+                            }
+                            ViewMode::List | ViewMode::Icons => views::grid::show(ui, &mut g, &mut self.tab, &mut self.thumbs, &mut actions),
+                        };
+                        let searching = matches!(self.tab.location(), Location::Search { .. });
+                        let filtered = !self.tab.filter_text.trim().is_empty();
+                        if !self.tab.listing.loading && self.tab.listing.order.is_empty() {
+                            let msg = if searching || filtered {
+                                "No hay elementos que coincidan con la búsqueda."
+                            } else {
+                                "Esta carpeta está vacía."
+                            };
                             let r = ui.max_rect();
                             ui.painter().text(
                                 egui::pos2(r.center().x, r.top() + 80.0),
                                 egui::Align2::CENTER_CENTER,
-                                "Esta carpeta está vacía.",
+                                msg,
                                 egui::FontId::proportional(14.0),
                                 palette.text_dim,
                             );
@@ -720,6 +1058,14 @@ impl eframe::App for ExplorerApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         Color32::TRANSPARENT.to_normalized_gamma_f32()
     }
+}
+
+/// El elemento con el foco de una pestaña y su ruta completa.
+fn focused_in(tab: &Tab) -> Option<(PathBuf, &rx_core::Entry)> {
+    let dir = tab.location().dir()?;
+    let idx = tab.selection.focus?;
+    let entry = tab.listing.entries.get(idx as usize)?;
+    Some((dir.join(&*entry.name), entry))
 }
 
 fn address_text(loc: &Location) -> String {

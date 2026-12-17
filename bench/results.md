@@ -32,3 +32,13 @@ Ejecuciones: 5 por carpeta (más 1 de calentamiento). Ejecutable: 8.2 MB.
 | 100 | 110 / 118 | 110 / 118 | 110 / 118 | 80.8 / 81.0 | 151.6 |
 | 5000 | 107 / 108 | 147 / 150 | 147 / 150 | 81.6 / 81.6 | 152.3 |
 | 50000 | 106 / 107 | 187 / 190 | 187 / 190 | 83.5 / 83.9 | 151.3 |
+
+## 2026-12-17 — Fase 3 (pestañas, vistas, miniaturas, vista previa, búsqueda, vigilancia)
+
+Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 8.6 MB.
+
+| Archivos | 1.er fotograma ms (mediana / p95) | 1.er contenido ms | Listado completo ms | RAM privada MB | Conjunto de trabajo MB |
+|---|---|---|---|---|---|
+| 100 | 109 / 112 | 109 / 112 | 109 / 112 | 81.0 / 81.7 | 152.0 |
+| 5000 | 108 / 115 | 109 / 146 | 152 / 158 | 81.8 / 82.4 | 152.8 |
+| 50000 | 114 / 120 | 114 / 199 | 198 / 199 | 84.3 / 84.8 | 154.8 |

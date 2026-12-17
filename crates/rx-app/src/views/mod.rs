@@ -11,6 +11,10 @@
 pub mod commands;
 pub mod details;
 pub mod dialogs;
+pub mod grid;
+pub mod items;
+pub mod preview;
+pub mod tabs;
 pub mod places;
 pub mod settings;
 pub mod sidebar;
@@ -24,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::icons::{Icon, IconCache};
+use crate::state::ViewMode;
 use crate::theme::Palette;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +57,22 @@ pub enum Action {
     Drop { sources: Vec<PathBuf>, dest: PathBuf, kind: TransferKind },
     /// Los archivos arrastrados han salido de la ventana: pasar el arrastre a Windows.
     DragOut(Vec<PathBuf>),
+    /// Abrir una carpeta en una pestaña nueva (clic central).
+    OpenInNewTab(PathBuf),
+    NewTab,
+    CloseTab(usize),
+    SelectTab(usize),
+    /// Ctrl+Tab (`true`) o Ctrl+Mayús+Tab (`false`).
+    CycleTab(bool),
+    SetView(ViewMode),
+    ToggleHidden,
+    TogglePreview,
+    /// Poner el cursor en la caja de búsqueda (Ctrl+F).
+    FocusSearch,
+    /// Intro en la caja de búsqueda: buscar también en las subcarpetas.
+    SearchRecursive(String),
+    /// El texto de la caja de búsqueda cambió: filtrar la carpeta actual.
+    FilterChanged,
 }
 
 /// Lo que se arrastra dentro de la app (egui lo guarda mientras dura el arrastre).

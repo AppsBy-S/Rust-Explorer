@@ -10,11 +10,9 @@ use std::collections::HashMap;
 use egui::{Align2, CursorIcon, FontId, Id, Rect, Sense, Stroke, Ui, Vec2, pos2};
 use rx_core::{FileKind, SortKey, format};
 
-use std::path::PathBuf;
-
-use super::{Action, DragPayload, Ui2, drop_kind, elided, paint_icon};
+use super::{Action, Ui2, elided, items, paint_icon};
 use crate::icons::Icon;
-use crate::state::{RenameEdit, Tab};
+use crate::state::Tab;
 use crate::theme::ROW_HEIGHT;
 use crate::workers::Workers;
 
@@ -37,7 +35,7 @@ pub fn show(
     header(ui, g, tab);
 
     let n = tab.listing.order.len();
-    let dir = tab.location().as_path().map(|p| p.to_path_buf());
+    let dir = tab.location().dir().map(|p| p.to_path_buf());
     let p = *g.palette;
 
     // Fondo clicable: un clic en el hueco libre deselecciona. Las filas se
@@ -67,80 +65,22 @@ pub fn show(
     let mut visible_rows = 0;
     let output = area.show_rows(ui, ROW_HEIGHT, n, |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let cols = &tab.columns;
+        let cols = tab.columns;
         let font = FontId::proportional(14.0);
-        let modifiers = ui.input(|i| i.modifiers);
 
         for row in range {
             visible_rows += 1;
             let idx = tab.listing.order[row];
-            let entry = &tab.listing.entries[idx as usize];
             let width = ui.available_width().max(cols.name + cols.modified + cols.kind + cols.size);
             // `click_and_drag`: la misma fila sirve para hacer clic y para arrastrar.
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::click_and_drag());
-            let path = dir.as_ref().map(|d| d.join(&*entry.name));
-
-            // --- Arrastrar: lo que se arrastra es la selección (o esta fila, si no estaba seleccionada) ---
-            if resp.drag_started() {
-                if !tab.selection.items.contains(&idx) {
-                    tab.selection.select_only(idx);
-                }
-                if let Some(d) = &dir {
-                    let paths: Vec<PathBuf> = tab
-                        .listing
-                        .order
-                        .iter()
-                        .filter(|i| tab.selection.items.contains(i))
-                        .map(|&i| d.join(&*tab.listing.entries[i as usize].name))
-                        .collect();
-                    egui::DragAndDrop::set_payload(ui.ctx(), DragPayload(paths));
-                }
-            }
-            // --- Soltar sobre una carpeta (que no sea una de las arrastradas) ---
-            let mut drop_target = false;
-            if entry.is_dir()
-                && let Some(target) = &path
-                && let Some(payload) = resp.dnd_hover_payload::<DragPayload>()
-                && !payload.0.iter().any(|s| s == target)
-            {
-                drop_target = true;
-                let kind = drop_kind(&payload.0, target, modifiers);
-                let verb = if kind == rx_core::ops::TransferKind::Copy { "Copiar" } else { "Mover" };
-                egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), Id::unique("dnd-tip"), egui::PopupAnchor::Pointer)
-                    .show(|ui| ui.label(format!("{verb} a «{}»", entry.name)));
-                if let Some(payload) = resp.dnd_release_payload::<DragPayload>() {
-                    actions.push(Action::Drop { sources: payload.0.clone(), dest: target.clone(), kind });
-                }
-            }
-
-            // --- Interacción ---
-            if resp.clicked() {
-                if modifiers.command {
-                    tab.selection.toggle(idx);
-                } else if modifiers.shift {
-                    tab.selection.select_range(&tab.listing, idx);
-                } else {
-                    tab.selection.select_only(idx);
-                }
-            }
-            if resp.double_clicked() {
-                actions.push(Action::Open(idx));
-            }
+            let drop_target = items::interact(ui, tab, idx, &resp, dir.as_deref(), actions);
+            let entry = &tab.listing.entries[idx as usize];
 
             // --- Dibujo ---
             let selected = tab.selection.items.contains(&idx);
             let row_rect = rect.shrink2(Vec2::new(4.0, 1.0));
-            if drop_target {
-                ui.painter().rect_filled(row_rect, 4, p.selection);
-                ui.painter().rect_stroke(row_rect, 4, Stroke::new(1.5, p.accent), egui::StrokeKind::Inside);
-            } else if selected {
-                ui.painter().rect_filled(row_rect, 4, p.selection);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(row_rect, 4, p.hover);
-            }
-            if tab.selection.focus == Some(idx) && ui.memory(|m| m.focused().is_none()) {
-                ui.painter().rect_stroke(row_rect, 4, Stroke::new(1.0, p.accent.gamma_multiply(0.6)), egui::StrokeKind::Inside);
-            }
+            items::paint_background(ui, &p, row_rect, &resp, selected, tab.selection.focus == Some(idx), drop_target);
 
             let mut x = rect.left();
             // Nombre con icono
@@ -149,20 +89,12 @@ pub fn show(
             let dim = entry.is_hidden();
             let color = if dim { p.text_dim } else { p.text };
             let name_x = x + PAD + 26.0;
-            match tab.rename.as_mut().filter(|r| r.entry == idx) {
-                Some(edit) => {
-                    let field = Rect::from_min_max(pos2(name_x - 4.0, rect.top() + 2.0), pos2(x + cols.name - 6.0, rect.bottom() - 2.0));
-                    if let Some(new_name) = rename_field(ui, edit, field, entry.is_dir()) {
-                        if let (Some(path), Some(new_name)) = (&path, new_name)
-                            && new_name != *entry.name
-                        {
-                            actions.push(Action::CommitRename { path: path.clone(), new_name });
-                        }
-                        tab.rename = None;
-                    }
-                }
-                None => cell(ui, rect, name_x, cols.name - PAD - 30.0, &entry.name, &font, color, false),
+            let field = Rect::from_min_max(pos2(name_x - 4.0, rect.top() + 2.0), pos2(x + cols.name - 6.0, rect.bottom() - 2.0));
+            let (name, cols_name) = (entry.name.clone(), cols.name);
+            if !items::rename_in_place(ui, tab, idx, field, dir.as_deref(), actions) {
+                cell(ui, rect, name_x, cols_name - PAD - 30.0, &name, &font, color, false);
             }
+            let entry = &tab.listing.entries[idx as usize];
             x += cols.name;
 
             // Fecha: se formatea aquí, solo para las filas visibles.
@@ -282,44 +214,3 @@ fn header(ui: &mut Ui, g: &mut Ui2, tab: &mut Tab) {
     ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, p.border));
 }
 
-/// Cuadro de texto para renombrar dentro de la fila.
-///
-/// Devuelve `None` mientras se edita, `Some(Some(nombre))` al confirmar (Intro o
-/// clic fuera, como en Windows) y `Some(None)` al cancelar (Esc).
-fn rename_field(ui: &mut Ui, edit: &mut RenameEdit, rect: Rect, is_dir: bool) -> Option<Option<String>> {
-    let id = Id::unique("rename-field");
-    let out = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            egui::TextEdit::singleline(&mut edit.text).id(id).desired_width(rect.width()).margin(egui::vec2(4.0, 2.0)).show(ui)
-        })
-        .inner;
-    if std::mem::take(&mut edit.fresh) {
-        // Primer fotograma: foco y selección del nombre SIN la extensión, para
-        // poder escribir el nombre nuevo sin borrar ".pdf" por accidente.
-        out.response.request_focus();
-        let chars = edit.text.chars().count();
-        let stem = if is_dir {
-            chars
-        } else {
-            match edit.text.rfind('.') {
-                Some(dot) if dot > 0 => edit.text[..dot].chars().count(),
-                _ => chars,
-            }
-        };
-        let mut state = out.state;
-        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-            egui::text::CCursor::new(0),
-            egui::text::CCursor::new(stem),
-        )));
-        state.store(ui.ctx(), id);
-        return None;
-    }
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        return Some(None);
-    }
-    if out.response.lost_focus() {
-        let name = edit.text.trim().to_string();
-        return Some(if name.is_empty() { None } else { Some(name) });
-    }
-    None
-}

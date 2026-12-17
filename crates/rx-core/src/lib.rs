@@ -12,6 +12,7 @@ pub mod format;
 pub mod listing;
 pub mod nav;
 pub mod ops;
+pub mod search;
 pub mod sort;
 pub mod undo;
 

@@ -5,6 +5,7 @@ use egui::Ui;
 
 use super::{Action, Ui2, icon_button};
 use crate::icons::Icon;
+use crate::state::ViewMode;
 
 /// Qué comandos tienen sentido ahora mismo (los demás se ven apagados).
 pub struct Enabled {
@@ -14,6 +15,9 @@ pub struct Enabled {
     pub single_selection: bool,
     pub can_undo: bool,
     pub undo_hint: String,
+    pub view: ViewMode,
+    pub show_hidden: bool,
+    pub show_preview: bool,
 }
 
 pub fn show(ui: &mut Ui, g: &mut Ui2, e: &Enabled, actions: &mut Vec<Action>) {
@@ -38,5 +42,41 @@ pub fn show(ui: &mut Ui, g: &mut Ui2, e: &Enabled, actions: &mut Vec<Action>) {
         if icon_button(ui, g, Icon::Undo, e.can_undo, &tip).clicked() {
             actions.push(Action::Undo);
         }
+
+        // A la derecha: vistas, ocultos y panel de vista previa.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let toggles = [
+                (Icon::PreviewPane, e.show_preview, "Panel de vista previa (Alt+P)", Action::TogglePreview),
+                (Icon::Eye, e.show_hidden, "Mostrar archivos ocultos (Ctrl+H)", Action::ToggleHidden),
+            ];
+            for (icon, on, tip, action) in toggles {
+                if toggle(ui, g, icon, on, tip) {
+                    actions.push(action);
+                }
+            }
+            ui.add_space(8.0);
+            let views = [
+                (Icon::ViewDetails, ViewMode::Details, "Detalles (Ctrl+Mayús+6)"),
+                (Icon::ViewList, ViewMode::List, "Lista (Ctrl+Mayús+5)"),
+                (Icon::ViewIcons, ViewMode::Icons, "Iconos grandes (Ctrl+Mayús+2)"),
+            ];
+            for (icon, view, tip) in views {
+                if toggle(ui, g, icon, e.view == view, tip) {
+                    actions.push(Action::SetView(view));
+                }
+            }
+        });
     });
+}
+
+/// Botón que se queda marcado mientras su opción está activa.
+fn toggle(ui: &mut Ui, g: &mut Ui2, icon: Icon, on: bool, tip: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(32.0), egui::Sense::click());
+    if on {
+        ui.painter().rect_filled(rect, 6, g.palette.selection);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, 6, g.palette.hover);
+    }
+    super::paint_icon(ui, g, icon, g.palette.text, egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(16.0)));
+    resp.on_hover_text(tip).clicked()
 }

@@ -11,9 +11,12 @@ mod app;
 mod bench;
 mod icons;
 mod jobs;
+mod preview;
 mod state;
 mod theme;
+mod thumbs;
 mod views;
+mod watch;
 mod workers;
 
 use std::path::PathBuf;

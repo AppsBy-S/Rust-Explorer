@@ -1,11 +1,14 @@
 //! Estado de una pestaña: dónde está, qué contiene y qué hay seleccionado.
 //!
-//! En la Fase 1 hay una sola pestaña, pero el estado ya está separado por pestaña
-//! para que la Fase 3 (pestañas) sea añadir un `Vec<Tab>`.
+//! Cada pestaña tiene su propio historial, listado, selección, orden y vista.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use rx_core::search::Query;
 
 use rx_core::nav::{History, Location};
 use rx_core::sort::{merge_new, sort_indices};
@@ -26,10 +29,28 @@ pub struct Listing {
     pub hidden: usize,
     pub elapsed: Option<Duration>,
     pub total_bytes: u64,
+    /// Interruptor de cancelación del hilo que rellena este listado.
+    pub cancel: Arc<AtomicBool>,
+    /// Filtro instantáneo por nombre (caja de búsqueda). Vacío = todo.
+    filter: Query,
+}
+
+/// Al descartar un listado (navegar a otro sitio, cerrar la pestaña…) avisamos a
+/// su hilo para que deje de leer: nadie va a mirar ya esos resultados.
+impl Drop for Listing {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Listing {
-    pub fn new(generation: u64) -> Self {
+    pub fn new(generation: u64, cancel: Arc<AtomicBool>) -> Self {
+        let mut l = Self::bare(generation);
+        l.cancel = cancel;
+        l
+    }
+
+    fn bare(generation: u64) -> Self {
         Self {
             generation,
             entries: Vec::new(),
@@ -39,11 +60,15 @@ impl Listing {
             hidden: 0,
             elapsed: None,
             total_bytes: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
+            filter: Query::default(),
         }
     }
 
     pub fn empty() -> Self {
-        Self { loading: false, ..Self::new(0) }
+        let mut l = Self::bare(0);
+        l.loading = false;
+        l
     }
 
     /// Añade un lote y lo coloca en su sitio sin reordenar todo (fusión O(n)).
@@ -51,7 +76,33 @@ impl Listing {
         let from = self.entries.len();
         self.total_bytes += batch.iter().map(|e| e.size).sum::<u64>();
         self.entries.extend(batch);
-        merge_new(&self.entries, &mut self.order, from, sort);
+        if self.filter.is_empty() {
+            merge_new(&self.entries, &mut self.order, from, sort);
+        } else {
+            // Con filtro, añadimos solo lo que coincide y reordenamos (el filtro
+            // suele dejar pocas filas, así que es barato).
+            let filter = &self.filter;
+            let new = (from..self.entries.len()).filter(|&i| filter.matches(&self.entries[i].name)).map(|i| i as u32);
+            self.order.extend(new);
+            sort_indices(&self.entries, &mut self.order, sort);
+        }
+    }
+
+    /// Cambia el filtro instantáneo y recalcula qué filas se ven.
+    pub fn set_filter(&mut self, text: &str, sort: SortSpec) {
+        let query = Query::new(text);
+        if query == self.filter {
+            return;
+        }
+        self.filter = query;
+        let filter = &self.filter;
+        self.order = (0..self.entries.len() as u32).filter(|&i| filter.matches(&self.entries[i as usize].name)).collect();
+        sort_indices(&self.entries, &mut self.order, sort);
+    }
+
+    /// Índice de la entrada con ese nombre (para recuperar la selección tras recargar).
+    pub fn find(&self, name: &str) -> Option<u32> {
+        self.entries.iter().position(|e| &*e.name == name).map(|i| i as u32)
     }
 
     pub fn resort(&mut self, sort: SortSpec) {
@@ -112,6 +163,7 @@ impl Selection {
 }
 
 /// Anchuras de columna de la vista de detalles (redimensionables).
+#[derive(Clone, Copy)]
 pub struct Columns {
     pub name: f32,
     pub modified: f32,
@@ -137,6 +189,31 @@ pub struct Tab {
     pub address_edit: Option<String>,
     /// Renombrado en curso dentro de una fila (F2).
     pub rename: Option<RenameEdit>,
+    pub view: ViewMode,
+    /// Recarga "suave" en curso: el listado nuevo se llena aparte y sustituye al
+    /// visible solo cuando está completo. Así la vista no parpadea ni pierde el
+    /// desplazamiento cuando algo cambia en la carpeta.
+    pub staging: Option<Staging>,
+    /// Texto de la caja de búsqueda (filtra la carpeta actual al escribir).
+    pub filter_text: String,
+    /// Columnas de la cuadrícula en las vistas de iconos y lista (para las flechas).
+    pub grid_cols: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Details,
+    List,
+    Icons,
+}
+
+pub struct Staging {
+    pub listing: Listing,
+    /// Nombres a seleccionar cuando el listado nuevo esté listo.
+    pub select: Vec<String>,
+    pub focus: Option<String>,
+    /// Nombre a poner en modo renombrar (carpeta recién creada).
+    pub rename: Option<String>,
 }
 
 /// Estado del cuadro de texto de renombrar.
@@ -160,6 +237,10 @@ impl Tab {
             scroll_to_focus: false,
             address_edit: None,
             rename: None,
+            view: ViewMode::Details,
+            staging: None,
+            filter_text: String::new(),
+            grid_cols: 1,
         }
     }
 
@@ -169,13 +250,58 @@ impl Tab {
 
     /// Rutas completas de los elementos seleccionados, en el orden en que se ven.
     pub fn selected_paths(&self) -> Vec<PathBuf> {
-        let Some(dir) = self.location().as_path() else { return Vec::new() };
+        let Some(dir) = self.location().dir() else { return Vec::new() };
         self.listing
             .order
             .iter()
             .filter(|i| self.selection.items.contains(i))
             .map(|&i| dir.join(&*self.listing.entries[i as usize].name))
             .collect()
+    }
+
+    /// Nombres seleccionados y con el foco (para conservarlos al recargar).
+    pub fn selection_names(&self) -> (Vec<String>, Option<String>) {
+        let name = |i: u32| self.listing.entries[i as usize].name.to_string();
+        (self.selection.items.iter().map(|&i| name(i)).collect(), self.selection.focus.map(name))
+    }
+
+    /// Termina una recarga suave: cambia el listado y recupera la selección por nombre.
+    pub fn finish_staging(&mut self) {
+        let Some(st) = self.staging.take() else { return };
+        let filter = self.filter_text.clone();
+        self.listing = st.listing;
+        self.listing.set_filter(&filter, self.sort);
+        self.selection.clear();
+        for name in &st.select {
+            if let Some(i) = self.listing.find(name) {
+                self.selection.items.insert(i);
+                self.selection.focus = Some(i);
+                self.selection.anchor.get_or_insert(i);
+            }
+        }
+        if let Some(i) = st.focus.as_deref().and_then(|n| self.listing.find(n)) {
+            self.selection.focus = Some(i);
+        }
+        if let Some(i) = st.rename.as_deref().and_then(|n| self.listing.find(n)) {
+            self.start_rename(i);
+        }
+        if !st.select.is_empty() {
+            self.scroll_to_focus = true;
+        }
+        // Si un renombrado en curso apuntaba a una entrada que ya no existe, se cancela.
+        if self.rename.as_ref().is_some_and(|r| r.entry as usize >= self.listing.entries.len()) {
+            self.rename = None;
+        }
+    }
+
+    /// Título corto para la pestaña.
+    pub fn title(&self) -> String {
+        match self.location() {
+            Location::Home => "Inicio".into(),
+            Location::ThisPc => "Este equipo".into(),
+            Location::Path(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()),
+            Location::Search { query, .. } => format!("Buscar «{query}»"),
+        }
     }
 
     /// Empieza a renombrar una entrada.

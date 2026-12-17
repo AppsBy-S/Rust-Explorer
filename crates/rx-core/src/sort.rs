@@ -127,7 +127,7 @@ fn cmp_ignore_case(a: &str, b: &str) -> Ordering {
 /// colación completa por idioma (eso requeriría ICU o el shell de Windows), pero
 /// cubre bien los nombres en español e inglés sin coste apreciable.
 #[inline]
-fn fold(c: char) -> u32 {
+pub(crate) fn fold(c: char) -> u32 {
     if c.is_ascii() {
         return (c.to_ascii_lowercase() as u32) << 1;
     }

@@ -11,11 +11,12 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::Context;
+use rx_core::search::{Query, SearchOptions};
 use rx_core::{Entry, ListOptions, ListSummary};
 use rx_core::ops::{Conflict, ConflictChoice, Progress};
 use rx_win::DriveInfo;
@@ -43,6 +44,12 @@ pub enum Event {
     JobDone { id: u64, result: JobResult },
     /// Terminó un arrastre de archivos hacia otra app.
     DragOutDone(Result<rx_win::dragdrop::DragResult, String>),
+    /// Algo cambió en una carpeta vigilada (ver `watch.rs`).
+    FolderChanged(PathBuf),
+    /// Miniatura lista (o `None`: ese archivo no tiene). Ver `thumbs.rs`.
+    Thumb { key: crate::thumbs::ThumbKey, image: Option<egui::ColorImage> },
+    /// Contenido para el panel de vista previa.
+    Preview { path: PathBuf, data: crate::preview::PreviewData },
 }
 
 /// Peticiones al hilo del shell (vive mientras vive la app).
@@ -57,8 +64,8 @@ pub struct Workers {
     shell_tx: Sender<ShellRequest>,
     /// Extensiones ya pedidas, para no pedir la misma dos veces.
     requested_types: HashSet<Option<String>>,
-    /// La generación de listado más reciente. Ver [`Workers::list`].
-    latest_gen: Arc<AtomicU64>,
+    /// Contador de generaciones de listado. Ver [`Workers::list`].
+    next_gen: u64,
 }
 
 impl Workers {
@@ -96,27 +103,30 @@ impl Workers {
             rx,
             shell_tx,
             requested_types: HashSet::new(),
-            latest_gen: Arc::new(AtomicU64::new(0)),
+            next_gen: 0,
         }
     }
 
-    /// Empieza a listar `path` y devuelve su número de generación.
+    /// Empieza a listar `path`. Devuelve su número de generación y su interruptor
+    /// de cancelación.
     ///
-    /// **Generaciones**: cada listado nuevo incrementa un contador compartido. El
-    /// hilo de fondo comprueba entre entradas si su número sigue siendo el último;
-    /// si el usuario ya navegó a otra carpeta, se detiene solo. La interfaz también
-    /// descarta cualquier lote con una generación antigua. Así "cancelar" no
-    /// necesita bloqueos ni matar hilos.
-    pub fn list(&mut self, path: PathBuf, opts: ListOptions) -> u64 {
-        let generation = self.latest_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let latest = Arc::clone(&self.latest_gen);
+    /// **Generaciones**: cada listado lleva un número único. Sus lotes llegan
+    /// marcados con él, y la interfaz los entrega a la pestaña cuyo listado tenga
+    /// ese número; si ya no lo tiene ninguna (se navegó a otro sitio), se tiran.
+    /// **Cancelar**: el hilo consulta el interruptor entre entradas; el listado lo
+    /// activa al descartarse (ver `Drop for Listing`). Sin bloqueos ni matar hilos.
+    pub fn list(&mut self, path: PathBuf, opts: ListOptions) -> (u64, Arc<AtomicBool>) {
+        self.next_gen += 1;
+        let generation = self.next_gen;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         std::thread::Builder::new()
             .name(format!("list-{generation}"))
             .spawn(move || {
                 let started = Instant::now();
-                let cancelled = || latest.load(Ordering::Relaxed) != generation;
+                let cancelled = || flag.load(Ordering::Relaxed);
                 let result = rx_core::list_dir(&path, &opts, &cancelled, |entries| {
                     let _ = tx.send(Event::Batch { generation, entries });
                     ctx.request_repaint();
@@ -129,7 +139,49 @@ impl Workers {
                 ctx.request_repaint();
             })
             .expect("crear hilo de listado");
-        generation
+        (generation, cancel)
+    }
+
+    /// Búsqueda recursiva en segundo plano. Funciona como `list`: los resultados
+    /// llegan por lotes con su generación (sus nombres son rutas relativas).
+    pub fn search(&mut self, root: PathBuf, query: String, show_hidden: bool) -> (u64, Arc<AtomicBool>) {
+        self.next_gen += 1;
+        let generation = self.next_gen;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::Builder::new()
+            .name(format!("search-{generation}"))
+            .spawn(move || {
+                let started = Instant::now();
+                let opts = SearchOptions { show_hidden, ..Default::default() };
+                let cancelled = || flag.load(Ordering::Relaxed);
+                let s = rx_core::search::search(&root, &Query::new(&query), &opts, &cancelled, |entries| {
+                    let _ = tx.send(Event::Batch { generation, entries });
+                    ctx.request_repaint();
+                });
+                let summary = ListSummary { total: s.found, errors: s.unreadable, cancelled: s.cancelled, ..Default::default() };
+                let _ = tx.send(Event::Done { generation, summary, elapsed: started.elapsed() });
+                ctx.request_repaint();
+            })
+            .expect("crear hilo de búsqueda");
+        (generation, cancel)
+    }
+
+    /// Prepara la vista previa de un archivo en segundo plano (lee el principio del
+    /// texto o pide una miniatura grande). Ver `preview.rs`.
+    pub fn preview(&self, path: PathBuf, kind: rx_core::FileKind, is_dir: bool) {
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::Builder::new()
+            .name("preview".into())
+            .spawn(move || {
+                let data = crate::preview::load(&path, kind, is_dir);
+                let _ = tx.send(Event::Preview { path, data });
+                ctx.request_repaint();
+            })
+            .expect("crear hilo de vista previa");
     }
 
     /// Un emisor del canal de eventos, para otros módulos (la cola de operaciones).

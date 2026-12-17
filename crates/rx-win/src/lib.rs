@@ -25,6 +25,7 @@ pub mod fileops;
 pub mod drives;
 pub mod process;
 pub mod shell;
+pub mod thumbnail;
 pub mod time;
 
 pub use backdrop::{Material, hwnd_of, set_backdrop};

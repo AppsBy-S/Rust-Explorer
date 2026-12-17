@@ -21,6 +21,7 @@ raw-window-handle = "0.6"
 crossbeam-channel = "0.5"
 resvg = { version = "0.51", default-features = false }
 tempfile = "3"
+notify = "9"
 
 # Perfil de producción: más tiempo de compilación a cambio de un binario más pequeño y rápido.
 [profile.release]

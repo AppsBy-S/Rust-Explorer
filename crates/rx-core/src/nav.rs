@@ -12,6 +12,8 @@ pub enum Location {
     ThisPc,
     /// Una carpeta del disco o de red.
     Path(PathBuf),
+    /// Resultados de buscar `query` en `root` y sus subcarpetas.
+    Search { root: PathBuf, query: String },
 }
 
 impl Location {
@@ -23,6 +25,18 @@ impl Location {
                 Some(parent) => Location::Path(parent.to_path_buf()),
                 None => Location::ThisPc,
             }),
+            // "Subir" desde unos resultados vuelve a la carpeta donde se buscó.
+            Location::Search { root, .. } => Some(Location::Path(root.clone())),
+        }
+    }
+
+    /// Carpeta base de los nombres que se muestran: la propia carpeta, o la raíz de
+    /// la búsqueda (allí los nombres son rutas relativas, ver `search::search`).
+    pub fn dir(&self) -> Option<&Path> {
+        match self {
+            Location::Path(p) => Some(p),
+            Location::Search { root, .. } => Some(root),
+            _ => None,
         }
     }
 

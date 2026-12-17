@@ -69,6 +69,14 @@ Para comparar con el backend wgpu: `cargo build --release -p rx-app --features w
 | Ctrl+Mayús+N | Nueva carpeta |
 | Ctrl+Z | Deshacer el último renombrado, movimiento o carpeta creada |
 | Arrastrar | Sobre una carpeta: mismo disco mueve, otro disco copia; Ctrl copia, Mayús mueve |
+| Ctrl+T / Ctrl+W | Nueva pestaña / cerrar pestaña |
+| Ctrl+Tab / Ctrl+Mayús+Tab | Pestaña siguiente / anterior |
+| Clic central en una carpeta | Abrirla en una pestaña nueva |
+| Ctrl+F, Ctrl+E, F3 | Buscar (al escribir filtra; Intro busca en subcarpetas) |
+| Ctrl+H | Mostrar u ocultar archivos ocultos |
+| Alt+P | Panel de vista previa |
+| Ctrl+Mayús+6 / 5 / 2 | Vista de detalles / lista / iconos grandes |
+| Escribir letras | Saltar al primer nombre que empiece así |
 
 ## Estructura
 
