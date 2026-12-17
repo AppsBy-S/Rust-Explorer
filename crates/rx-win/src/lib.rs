@@ -19,6 +19,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod backdrop;
+pub mod clipboard;
+pub mod dragdrop;
+pub mod fileops;
 pub mod drives;
 pub mod process;
 pub mod shell;
