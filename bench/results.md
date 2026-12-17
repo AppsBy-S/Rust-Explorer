@@ -82,3 +82,13 @@ Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 9.8 MB.
 | 100 | 231 / 748 | 231 / 748 | 231 / 748 | 80.0 / 80.4 | 151.7 |
 | 5000 | 739 / 772 | 739 / 799 | 777 / 817 | 80.2 / 80.9 | 151.9 |
 | 50000 | 257 / 746 | 325 / 819 | 356 / 825 | 82.9 / 83.9 | 154.3 |
+
+## 2026-12-17 — Fase 5, comprimidos y dos motores de dibujo
+
+Ejecuciones: 5 por carpeta (más 1 de calentamiento). Ejecutable: 16.7 MB.
+
+| Archivos | 1.er fotograma ms (mediana / p95) | 1.er contenido ms | Listado completo ms | RAM privada MB | Conjunto de trabajo MB |
+|---|---|---|---|---|---|
+| 100 | 115 / 161 | 115 / 161 | 141 / 161 | 80.6 / 81.1 | 152.6 |
+| 5000 | 114 / 199 | 114 / 199 | 156 / 254 | 80.5 / 81.7 | 152.5 |
+| 50000 | 115 / 122 | 115 / 122 | 198 / 207 | 83.4 / 83.5 | 155.4 |

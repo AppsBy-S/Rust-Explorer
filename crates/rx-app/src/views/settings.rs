@@ -13,6 +13,7 @@ pub fn show(
     a: &mut Appearance,
     skin_name: &str,
     integration: Option<rx_win::integration::Status>,
+    compat_render: bool,
     actions: &mut Vec<Action>,
 ) {
     egui::Window::new("Aspecto")
@@ -64,6 +65,15 @@ pub fn show(
             ui.add_space(8.0);
             ui.checkbox(&mut a.animations, "Animaciones");
             ui.checkbox(&mut a.crt, "Efecto CRT (líneas de barrido)");
+            let mut compat = compat_render;
+            if ui.checkbox(&mut compat, "Modo de dibujo compatible (DirectX)").changed() {
+                actions.push(Action::SetCompatRender(compat));
+            }
+            ui.label(
+                RichText::new("Solo si la ventana se queda en blanco. Arranca más lento y usa más memoria. Se aplica al reiniciar.")
+                    .size(11.0)
+                    .weak(),
+            );
             ui.add_space(8.0);
             ui.collapsing("Integración con Windows (opcional)", |ui| {
                 ui.label(

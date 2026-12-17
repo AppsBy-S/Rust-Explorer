@@ -41,6 +41,12 @@ fn main() -> eframe::Result {
         let _ = bench::MEM_AT_MAIN.set(rx_win::process::memory_info().private_working_set);
     }
 
+    // OpenGL (glow) por defecto: arranca unas 10 veces antes y gasta unos 50 MB menos
+    // que wgpu. El «modo compatible» (Aspecto, o `--compatible`) usa wgpu/DirectX
+    // para equipos donde OpenGL deja la ventana en blanco.
+    let compat = cfg!(feature = "wgpu") || args.compat || (args.bench_out.is_none() && settings::load().compat_render);
+    let renderer = if compat { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Rust Explorer")
@@ -50,11 +56,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([520.0, 320.0])
             // Ventana transparente: sin esto, DWM no puede mostrar Mica/Acrylic detrás.
             .with_transparent(true),
-        // Elegimos OpenGL (glow) en lugar de wgpu: arranca antes y gasta menos RAM.
-        #[cfg(not(feature = "wgpu"))]
-        renderer: eframe::Renderer::Glow,
-        #[cfg(feature = "wgpu")]
-        renderer: eframe::Renderer::Wgpu,
+        renderer,
         // Ctrl+C/X/V los gestionamos nosotros: en la lista copian ARCHIVOS, y egui
         // por defecto los convierte en copiar/pegar texto (y Mayús+Supr en "cortar",
         // que para nosotros es "eliminar definitivamente"). Ver `raw_input_hook`.
@@ -77,6 +79,8 @@ pub struct Args {
     pub start: Option<PathBuf>,
     /// Modo benchmark: abre la carpeta, mide y se cierra (ver `bench.rs`).
     pub bench_out: Option<PathBuf>,
+    /// `--compatible`: dibujar con wgpu/DirectX esta vez (ver `settings::Settings::compat_render`).
+    pub compat: bool,
     /// `--skin <nombre>`: abrir con esa skin solo esta vez, sin tocar los ajustes
     /// guardados (útil para probar skins).
     pub skin: Option<String>,
@@ -89,6 +93,7 @@ impl Args {
         while let Some(arg) = it.next() {
             match arg.to_str() {
                 Some("--bench-out") => args.bench_out = it.next().map(PathBuf::from),
+                Some("--compatible") => args.compat = true,
                 Some("--skin") => args.skin = it.next().map(|s| s.to_string_lossy().into_owned()),
                 _ => args.start = Some(PathBuf::from(arg)),
             }

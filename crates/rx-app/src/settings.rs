@@ -19,11 +19,15 @@ pub struct Settings {
     pub show_hidden: bool,
     /// Ajustes de Aspecto que el usuario cambió respecto a los de la skin.
     pub appearance: Option<SavedAppearance>,
+    /// Dibujar con DirectX (wgpu) en vez de OpenGL. Para equipos donde OpenGL
+    /// deja la ventana en blanco (algunos drivers, a veces tras suspender).
+    /// Arranca más lento y usa más RAM; se aplica al reiniciar la app.
+    pub compat_render: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { skin: "cristal".into(), show_hidden: false, appearance: None }
+        Self { skin: "cristal".into(), show_hidden: false, appearance: None, compat_render: false }
     }
 }
 
@@ -123,7 +127,7 @@ mod tests {
             animations: false,
             crt: true,
         };
-        let s = Settings { skin: "terminal".into(), show_hidden: true, appearance: Some(a.into()) };
+        let s = Settings { skin: "terminal".into(), show_hidden: true, appearance: Some(a.into()), compat_render: true };
         let text = toml::to_string_pretty(&s).unwrap();
         let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(back, s);

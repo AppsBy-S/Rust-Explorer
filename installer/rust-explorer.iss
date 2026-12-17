@@ -55,6 +55,8 @@ Source: "..\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Rust Explorer"; Filename: "{app}\rust-explorer.exe"
+; Por si OpenGL deja la ventana en blanco en algún equipo: dibuja con DirectX (wgpu).
+Name: "{group}\Rust Explorer (modo compatible)"; Filename: "{app}\rust-explorer.exe"; Parameters: "--compatible"
 Name: "{autodesktop}\Rust Explorer"; Filename: "{app}\rust-explorer.exe"; Tasks: desktopicon
 
 [Run]

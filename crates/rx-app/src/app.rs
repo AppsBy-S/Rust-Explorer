@@ -615,6 +615,10 @@ impl ExplorerApp {
                 // El menú es modal y Windows se queda el "soltar" del botón: lo devolvemos a egui.
                 self.release_pointer = true;
             }
+            Action::SetCompatRender(on) => {
+                self.settings.compat_render = on;
+                self.notify("Se aplicará la próxima vez que abras Rust Explorer".into());
+            }
             Action::SetIntegration(which, on) => {
                 let reg = rx_win::integration::Registry::default();
                 let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| match which {
@@ -1418,7 +1422,7 @@ impl eframe::App for ExplorerApp {
         if self.show_settings {
             // Leer el registro es rápido (memoria del sistema), y solo se hace al abrir la ventana.
             let integration = *self.integration.get_or_insert_with(|| rx_win::integration::Registry::default().status());
-            views::settings::show(&ctx, &mut self.show_settings, &mut self.appearance, &self.skin.skin.meta.name, Some(integration), &mut actions);
+            views::settings::show(&ctx, &mut self.show_settings, &mut self.appearance, &self.skin.skin.meta.name, Some(integration), self.settings.compat_render, &mut actions);
         }
         if self.show_skins {
             let dark = self.applied_style.is_none_or(|s| s.0);

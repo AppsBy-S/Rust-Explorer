@@ -150,6 +150,16 @@ skin al arrancar cuesta menos de 1 ms.
 - Tests de la integración en una clave de prueba (`HKCU\Software\Rust Explorer Test`, borrada al acabar), nunca
   en `Software\Classes`. **Sin probar en tu sistema real**: necesita tu permiso.
 
-Medidas: en esta sesión el benchmark da tiempos de arranque inestables (230–740 ms) **también con el commit de
-la Fase 4**, que antes daba 114 ms. No es del código: el equipo estaba ocupado o la GPU cambiaba de estado de
-energía. La RAM sigue igual (80–84 MB). Se repetirá antes de publicar.
+Medidas (5 ejecuciones): primer fotograma en 114–115 ms, 50.000 archivos listados en 198 ms y 80–83 MB
+de RAM, igual que en la Fase 4. Unas medidas previas salieron inestables (230–740 ms) también con el
+código de la Fase 4: era el equipo, no el código.
+
+## Modo de dibujo compatible
+
+El 17/12/2026, tras una suspensión del portátil, OpenGL dejó de pintar: la ventana salía en blanco con
+**cualquier** versión de la app (también la de la Fase 4), mientras que wgpu/DirectX pintaba bien. No es
+un fallo del código, pero un usuario no podría hacer nada. Por eso el ejecutable lleva ahora los dos
+motores: OpenGL por defecto (los números de arriba) y wgpu con `--compatible`, con el acceso «Rust
+Explorer (modo compatible)» del menú Inicio o con Aspecto → «Modo de dibujo compatible» (se recuerda).
+Coste: el .exe pasa de 10,6 a 17,5 MB; la RAM y el arranque con OpenGL no cambian porque wgpu no se
+inicia si no se usa.

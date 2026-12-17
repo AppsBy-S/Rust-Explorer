@@ -94,6 +94,8 @@ pub enum Action {
     ShellMenu(Vec<PathBuf>),
     /// Encender o apagar una parte de la integración con Windows (Fase 5).
     SetIntegration(Integration, bool),
+    /// Encender o apagar el «modo de dibujo compatible» (wgpu; se aplica al reiniciar).
+    SetCompatRender(bool),
 }
 
 /// Lo que se arrastra dentro de la app (egui lo guarda mientras dura el arrastre).

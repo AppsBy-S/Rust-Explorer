@@ -14,7 +14,9 @@ path = "src/main.rs"
 [dependencies]
 rx-core.workspace = true
 rx-win.workspace = true
-eframe.workspace = true
+# Los dos motores de dibujo van dentro: OpenGL por defecto (arranca antes y gasta
+# menos RAM) y wgpu/DirectX como «modo compatible» si OpenGL falla en un equipo.
+eframe = { workspace = true, features = ["wgpu"] }
 egui.workspace = true
 crossbeam-channel.workspace = true
 resvg.workspace = true
@@ -30,6 +32,6 @@ embed-resource = "3"
 [dev-dependencies]
 tempfile.workspace = true
 
-# Backend alternativo para comparar en el benchmark: cargo build --release -p rx-app --features wgpu
+# Arrancar siempre con wgpu (para compararlo en el benchmark): --features wgpu
 [features]
-wgpu = ["eframe/wgpu"]
+wgpu = []
