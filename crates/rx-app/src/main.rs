@@ -1,0 +1,73 @@
+//! Punto de entrada de Rust Explorer.
+//!
+//! Aquí solo se leen los argumentos, se configura la ventana y se arranca eframe.
+//! El estado y la interfaz están en `app.rs`.
+
+// En release, el .exe es una app "de ventana": sin consola negra detrás.
+// En debug dejamos la consola para ver mensajes de error.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod bench;
+mod icons;
+mod state;
+mod theme;
+mod views;
+mod workers;
+
+use std::path::PathBuf;
+
+fn main() -> eframe::Result {
+    // Lo primero de todo: así medimos cuánto tarda el resto en llegar a pantalla.
+    let startup_ms = rx_win::process::ms_since_process_start();
+
+    let args = Args::parse();
+    if args.bench_out.is_some() {
+        let _ = bench::MEM_AT_MAIN.set(rx_win::process::memory_info().private_working_set);
+    }
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Rust Explorer")
+            .with_inner_size([1100.0, 700.0])
+            .with_min_inner_size([520.0, 320.0])
+            // Ventana transparente: sin esto, DWM no puede mostrar Mica/Acrylic detrás.
+            .with_transparent(true),
+        // Elegimos OpenGL (glow) en lugar de wgpu: arranca antes y gasta menos RAM.
+        #[cfg(not(feature = "wgpu"))]
+        renderer: eframe::Renderer::Glow,
+        #[cfg(feature = "wgpu")]
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Rust Explorer",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::ExplorerApp::new(cc, args, startup_ms)))),
+    )
+}
+
+/// Argumentos de línea de comandos. Son pocos, así que los leemos a mano en vez
+/// de añadir una dependencia como `clap`.
+#[derive(Debug, Default, Clone)]
+pub struct Args {
+    /// Carpeta inicial (opcional).
+    pub start: Option<PathBuf>,
+    /// Modo benchmark: abre la carpeta, mide y se cierra (ver `bench.rs`).
+    pub bench_out: Option<PathBuf>,
+}
+
+impl Args {
+    fn parse() -> Self {
+        let mut args = Args::default();
+        let mut it = std::env::args_os().skip(1);
+        while let Some(arg) = it.next() {
+            match arg.to_str() {
+                Some("--bench-out") => args.bench_out = it.next().map(PathBuf::from),
+                _ => args.start = Some(PathBuf::from(arg)),
+            }
+        }
+        args
+    }
+}

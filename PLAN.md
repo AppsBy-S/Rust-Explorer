@@ -1,6 +1,6 @@
 # Rust Explorer — Plan (Fase 0)
 
-> Estado: **pendiente de aprobación**. No hay código todavía.
+> Estado: **aprobado** el 17 de diciembre de 2026 (egui + glow, alternativas de la sección 8, licencia MIT/Apache-2.0).
 > Fecha: 17 de diciembre de 2026. Toolchain detectado: Rust 1.99.0 estable, `x86_64-pc-windows-msvc`.
 
 Este documento explica **qué** vamos a construir y **por qué** cada decisión. Está pensado
@@ -243,8 +243,9 @@ Reglas de la recarga en caliente:
   Familias: carpeta, imagen, vídeo, audio, código, documento, hoja de cálculo, presentación, PDF,
   texto, comprimido, ejecutable, acceso directo, disco, red, y uno genérico de respaldo.
   El color viene de la skin (`[icons.colors]`), así una sola forma sirve para todas las skins.
-- **Iconos de interfaz (atrás, copiar, pegar, ajustes…): [Lucide](https://lucide.dev)**, licencia
-  ISC (permisiva, compatible con MIT/Apache). Coherentes, modernos y en SVG.
+- **Iconos de interfaz (atrás, copiar, pegar, ajustes…)**: en la Fase 1 también son diseño propio
+  (trazo redondeado de 2 px, mismo estilo que los de archivo). Si hacen falta muchos más, la
+  alternativa sigue siendo [Lucide](https://lucide.dev), con licencia ISC.
 - **Terminal**: ASCII por defecto; Nerd Font opcional si la tienes instalada (no la incluyo para no
   inflar el ejecutable).
 

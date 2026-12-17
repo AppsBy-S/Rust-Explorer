@@ -1,0 +1,24 @@
+# Resultados del benchmark
+
+Generado por `cargo xtask bench`. Tiempos desde que Windows crea el proceso. "RAM privada" es el conjunto de trabajo privado (la columna Memoria del Administrador de tareas).
+
+## 2026-12-17 — Fase 1: esqueleto (OpenGL/glow)
+
+Ejecuciones: 10 por carpeta (más 1 de calentamiento). Ejecutable: 7.9 MB.
+
+| Archivos | 1.er fotograma ms (mediana / p95) | 1.er contenido ms | Listado completo ms | RAM privada MB | Conjunto de trabajo MB |
+|---|---|---|---|---|---|
+| 100 | 107 / 114 | 107 / 114 | 107 / 114 | 80.4 / 80.8 | 151.1 |
+| 5000 | 108 / 111 | 146 / 157 | 149 / 157 | 81.4 / 82.0 | 152.0 |
+| 50000 | 107 / 114 | 185 / 199 | 185 / 199 | 83.8 / 84.4 | 151.4 |
+
+### Notas de la Fase 1
+
+- **Desglose de la RAM** (carpeta de 100 archivos): 1,2 MB al entrar en `main()`, unos 64 MB nada más
+  crear el contexto OpenGL (antes de que la app dibuje nada) y unos 80 MB al final. Es decir, unos
+  **60 MB son del driver de OpenGL de NVIDIA** y unos 20 MB son de la app. Quitar la fuente Segoe o el
+  efecto Mica apenas cambia 1 MB.
+- **Comparación con wgpu** (mismo código, `--features wgpu`, 5 ejecuciones con 50.000 archivos):
+  primer fotograma entre 1.257 y 3.636 ms, y 129–139 MB de RAM privada. OpenGL es unas 12 veces más
+  rápido al arrancar y usa unos 50 MB menos.
+- Equipo de medida: portátil con NVIDIA GeForce RTX 3070 Laptop + Intel UHD, Windows 11.

@@ -1,0 +1,9 @@
+﻿[package]
+name = "xtask"
+description = "Herramientas de desarrollo de Rust Explorer: benchmark y carpetas de prueba."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

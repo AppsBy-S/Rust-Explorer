@@ -1,0 +1,24 @@
+﻿[package]
+name = "rx-app"
+description = "Rust Explorer: la aplicación (estado, interfaz y distribuciones)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# El ejecutable se llama rust-explorer.exe aunque el crate sea rx-app.
+[[bin]]
+name = "rust-explorer"
+path = "src/main.rs"
+
+[dependencies]
+rx-core.workspace = true
+rx-win.workspace = true
+eframe.workspace = true
+egui.workspace = true
+crossbeam-channel.workspace = true
+resvg.workspace = true
+
+# Backend alternativo para comparar en el benchmark: cargo build --release -p rx-app --features wgpu
+[features]
+wgpu = ["eframe/wgpu"]
